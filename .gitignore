@@ -15,3 +15,47 @@ coverage/
 # Local database artifacts (keep source and schema, but ignore temporary runtime files)
 database/logs/
 database/*.log
+
+# Local MongoDB data files and logs
+database/db/
+database/mongod.log*
+database/node_modules/
+
+# Env files (keep the example)
+!.env.example
+!backend/.env.example
+
+# Eval reports
+backend/evals/results/
+
+/.local-test-runtime/
+/InsightAI-Demo.mp4
+*.gguf
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.onnx
+*.bson
+*.pem
+*.key
+*.pfx
+*.p12
+*.sqlite*
+credentials*.json
+secrets*.json
+*.dump
+*.archive
+*.log
+dump/
+model-weights/
+models/
+private-data/
+uploads/
+*.csv
+*.xlsx
+!sample-datasets/*.csv
+!docs/samples/*.csv
+
+# Personal tooling (not part of the project)
+.kiro/

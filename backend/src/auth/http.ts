@@ -1,0 +1,45 @@
+import { NextFunction, Request, Response, Router } from 'express';
+import rateLimit from 'express-rate-limit';
+import { z } from 'zod';
+import { accountView, Actor, checkCredentials, issueSession, RequestError, revokeSession, sessionActor } from './accounts.js';
+
+const COOKIE = 'insightai_session';
+const token = (req: Request) => req.get('Cookie')?.split(';').map((value) => value.trim()).find((value) => value.startsWith(COOKIE + '='))?.slice(COOKIE.length + 1) ?? '';
+export const currentSession = (req: Request) => sessionActor(token(req));
+const options = { httpOnly: true, sameSite: 'strict' as const, path: '/api' };
+export const actorOf = (res: Response): Actor => res.locals.actor;
+
+export async function requireSession(req: Request, res: Response, next: NextFunction) {
+  try {
+    const user = await currentSession(req);
+    if (!user) return res.status(401).json({ success: false, error: 'Sign in to continue.' });
+    res.locals.actor = user;
+    next();
+  } catch (error) { next(error); }
+}
+
+export function requireAdmin(_req: Request, res: Response, next: NextFunction) {
+  if (actorOf(res).role !== 'ADMIN') return next(new RequestError(403, 'Administrator access is required.'));
+  next();
+}
+
+export const asyncRoute = (fn: (req: Request, res: Response) => Promise<unknown>) =>
+  (req: Request, res: Response, next: NextFunction) => { void fn(req, res).catch(next); };
+
+export const authRouter = Router();
+const login = z.object({ username: z.string().max(40), password: z.string().max(256) });
+authRouter.post('/login', rateLimit({ windowMs: 10 * 60_000, limit: 20, skipSuccessfulRequests: true, standardHeaders: true, legacyHeaders: false,
+  message: { success: false, error: 'Too many login attempts. Wait before trying again.' } }), asyncRoute(async (req, res) => {
+  const input = login.safeParse(req.body);
+  const actor = input.success && await checkCredentials(input.data.username, input.data.password);
+  if (!actor) throw new RequestError(401, 'Invalid username or password.');
+  await revokeSession(token(req));
+  const session = await issueSession(actor);
+  res.cookie(COOKIE, session.token, { ...options, maxAge: session.maxAge, secure: req.secure });
+  res.json({ user: accountView(actor) });
+}));
+authRouter.get('/me', requireSession, (_req, res) => res.json({ user: accountView(actorOf(res)) }));
+authRouter.post('/logout', asyncRoute(async (req, res) => {
+  await revokeSession(token(req));
+  res.clearCookie(COOKIE, { ...options, secure: req.secure }).status(204).end();
+}));

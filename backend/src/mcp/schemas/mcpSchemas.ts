@@ -3,13 +3,24 @@ export interface MCPField {
   type: string;
 }
 
+export interface MCPDateRange {
+  field: string;
+  /** ISO timestamps of the oldest and newest value of the field. */
+  min: string;
+  max: string;
+}
+
 export interface MCPCollectionSchema {
   name: string;
   fields: MCPField[];
+  /** Present for collections whose dataset config names a date field. */
+  dateRange?: MCPDateRange;
 }
 
 export interface MCPGetSchemaResponse {
   collections: MCPCollectionSchema[];
+  /** True when served from the result cache. */
+  cached?: boolean;
 }
 
 export interface MCPExecuteQueryRequest {
@@ -26,6 +37,8 @@ export interface MCPExecuteQueryResponse {
   rows?: Record<string, any>[];
   error?: string;
   executionTimeMs?: number;
+  /** True when served from the result cache. */
+  cached?: boolean;
 }
 
 export interface MCPToolDefinition {

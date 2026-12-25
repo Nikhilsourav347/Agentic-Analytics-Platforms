@@ -1,46 +1,39 @@
-import express from 'express';
-import cors from 'cors';
-import dotenv from 'dotenv';
-import mongoose from 'mongoose';
-import { analyticsRouter } from './routes/analyticsRoutes.js';
+import './config/registry.js';
+import { createApp } from './app.js';
+import { getConfig } from './config/env.js';
 import { MongoService } from './services/database/mongoService.js';
-import { LLMService } from './services/llm/llmService.js';
+import { getLLMService } from './services/llm/llmService.js';
+import { restoreModelSettings } from './routes/adminRoutes.js';
+import { prepareAuth } from './auth/accounts.js';
+import { loadSavedDatasets } from './services/datasets/datasetService.js';
 
-dotenv.config();
+const config = getConfig();
 
-const app = express();
-const PORT = process.env.PORT || 5000;
-
-app.use(cors());
-app.use(express.json());
-
-// Boot MongoDB connection
-MongoService.getInstance().connect().catch((err) => {
-  console.warn('⚠️ MongoDB initial connection deferred:', err.message);
-});
-
-app.use('/api/analytics', analyticsRouter);
-
-app.get('/api/health', async (_req, res) => {
-  const llmStatus = await LLMService.getInstance().testConnection();
-  res.json({
-    status: 'healthy',
-    system: 'MERN Agentic Analytics Platform Backend',
-    mcp: 'Active',
-    database: mongoose.connection.readyState === 1
-      ? `MongoDB (${mongoose.connection.host}/${mongoose.connection.name})`
-      : 'MongoDB (Disconnected)',
-    llmModel: LLMService.getInstance().getModelName(),
-    llmOllamaUrl: LLMService.getInstance().getOllamaUrl(),
-    llmStatus: llmStatus.connected ? 'Connected' : 'Offline',
-    llmDetails: llmStatus,
-    timestamp: new Date().toISOString(),
+async function start() {
+  try {
+    await MongoService.getInstance().connect();
+    await loadSavedDatasets();
+    await prepareAuth();
+    await restoreModelSettings();
+  } catch (err) {
+    console.warn((err as Error).message);
+    const retry = setInterval(async () => {
+      try {
+        await loadSavedDatasets();
+    await prepareAuth();
+    await restoreModelSettings();
+        clearInterval(retry);
+      } catch { /* The health endpoint shows MongoDB's connection state. */ }
+    }, 8000);
+    retry.unref();
+  }
+  createApp(config).listen(config.port, config.bindHost, async () => {
+    console.log(`InsightAI API listening on http://${config.bindHost}:${config.port}`);
+    const llm = await getLLMService().status();
+    if (llm.error) console.log(llm.error);
+    const missing = llm.models?.filter((model) => !model.available).map((model) => model.model);
+    if (llm.reachable && missing?.length) console.log(`Missing local models: ${missing.join(', ')}`);
   });
-});
+}
 
-app.listen(PORT, async () => {
-  const llmStatus = await LLMService.getInstance().testConnection();
-  console.log(`🚀 MERN Agentic Analytics Backend running on http://localhost:${PORT}`);
-  console.log(`🛡️ Query Guardian Active | 📡 MCP Boundary Enabled | 🍃 MongoDB Connected`);
-  console.log(`🤖 Local LLM (${llmStatus.model}): ${llmStatus.connected ? '🟢 CONNECTED' : '🔴 OFFLINE (' + (llmStatus.error || 'not reachable') + ')'}`);
-});
+void start();

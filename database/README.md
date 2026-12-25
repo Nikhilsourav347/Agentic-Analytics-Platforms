@@ -1,10 +1,20 @@
-# MongoDB Data Foundation — Phase 1
+# Database
 
-This module implements the MongoDB data layer for the Enterprise Agentic Analytics Platform.
+MongoDB holds the sample datasets, uploaded datasets and the app's own records. Load the four current samples from the Data page. This folder also contains legacy Sales/HR seed scripts and a verification script for those collections.
 
----
+## Collections
 
-## 🗄️ Document Schema (`sales` collection)
+| Collection | Written by | Contents |
+|---|---|---|
+| `sales` | `seed.js` | Sales records, 12 months (Oct 2025 to Sep 2026) |
+| `hr_monthly` | `seedHr.js` | HR records per month, department, location and level |
+| `upload_<name>` | CSV upload in the app | Rows of an uploaded CSV |
+| `dataset_configs` | the app | Uploaded dataset configs and the active dataset |
+| `agent_sessions` | the app | Follow-up context, deleted after 7 days |
+| `audit_records` | the app | One record per query, deleted after 30 days |
+| `run_summaries` | the app | One summary per question, deleted after 30 days |
+
+### `sales` document
 
 ```json
 {
@@ -21,29 +31,48 @@ This module implements the MongoDB data layer for the Enterprise Agentic Analyti
 }
 ```
 
----
+Values: regions North, South, East, West; products A to D; categories Electronics, Software, Services; segments Retail, Enterprise, SMB.
 
-## ⚙️ Environment Configuration
+### `hr_monthly` document
 
-Set the environment variable in `.env` or system environment:
+```json
+{
+  "_id": "ObjectId(...)",
+  "month": "2026-09-01T00:00:00.000Z",
+  "department": "Engineering",
+  "location": "Bangalore",
+  "level": "Senior",
+  "payroll": 1234567,
+  "hires": 4,
+  "overtimeHours": 210
+}
+```
+
+## Configuration
+
+Set the connection in `backend/.env` (the scripts read the same file):
+
 ```env
-MONGODB_URI=mongodb://127.0.0.1:27017/agentverse
+MONGODB_URI=mongodb://127.0.0.1:27017/insightai
+DB_NAME=insightai
 ```
 
-*Default fallback*: `mongodb://127.0.0.1:27017/agentverse`. Credentials are never hardcoded.
+Both default to `mongodb://127.0.0.1:27017/insightai`. Credentials are never hardcoded.
 
----
+## Commands
 
-## 🚀 Commands
+Run from the project root.
 
-### Seed Data Foundation
-Populates 12 months of realistic sales data with Month-over-Month decline patterns:
 ```bash
-node database/seed.js
+npm run seed       # replaces the sales collection with 12 months of sales data
+npm run seed:hr    # replaces hr_monthly
+node database/testDb.js   # checks counts, date range and the month-over-month drop in sales
 ```
 
-### Run Verification Tests
-Runs aggregations testing document count, date range, monthly trend, regional performance, top products, category breakdown, customer segments, and MoM decline analysis:
-```bash
-node database/testDb.js
-```
+Seeding deletes the existing rows in that one collection. It doesn't touch uploaded datasets or the app's records.
+
+`seed.js` gives the sales data a month-over-month drop in 2026-09 (South and Product A fall most), so the root-cause demos have something to find. The segment assignment was fixed so that Retail, Enterprise and SMB all appear. Databases seeded before that fix contain only Retail; run `npm run seed` again to correct them.
+
+## Verification
+
+`testDb.js` runs aggregations on `sales` and prints the results. It is a manual check, not part of `npm test`. The automated checks against the same data are in the eval suite (`npm run eval` in `backend/`).

@@ -1,17 +1,14 @@
 const mongoose = require('mongoose');
-const dns = require('dns');
-require('dotenv').config();
+const path = require('node:path');
+require('dotenv').config({ path: path.resolve(__dirname, '../backend/.env') });
 
-try {
-  dns.setServers(['8.8.8.8', '1.1.1.1']);
-} catch (e) {}
-
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/agentverse';
+const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/insightai';
 
 const connectDB = async () => {
   try {
     const conn = await mongoose.connect(MONGODB_URI, {
-      dbName: process.env.DB_NAME || 'agentverse',
+      dbName: process.env.DB_NAME || undefined,
+      serverSelectionTimeoutMS: 3500,
     });
     console.log(`🔌 MongoDB Connected: ${conn.connection.host}/${conn.connection.name}`);
     return conn;

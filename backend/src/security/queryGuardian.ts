@@ -1,3 +1,7 @@
+import { matchesDatasetScope } from '../auth/access.js';
+import { getDataset } from '../config/dataset.js';
+import { coerceDates, dateFieldsOf, isDateLiteral } from './dateCoercion.js';
+
 export interface QueryValidationResult {
   valid: boolean;
   risk: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
@@ -6,228 +10,121 @@ export interface QueryValidationResult {
   error?: string;
 }
 
+const stages = new Set(['$match', '$group', '$project', '$sort', '$limit', '$unwind', '$count']);
+const operators = new Set([
+  '$dateToString', '$sum', '$avg', '$min', '$max', '$count', '$first', '$last',
+  '$eq', '$ne', '$gt', '$gte', '$lt', '$lte', '$in', '$nin', '$and', '$or', '$nor', '$not',
+  '$cond', '$ifNull', '$multiply', '$divide', '$add', '$subtract', '$concat', '$substr', '$toUpper', '$toLower',
+  '$size', '$type', '$arrayElemAt', '$expr', '$exists', '$dateFromString', '$dateAdd', '$dateSubtract',
+  '$dateTrunc', '$dateDiff', '$year', '$month', '$dayOfMonth', '$round', '$abs', '$cmp',
+]);
+const reserved = new Set(['__proto__', 'constructor', 'prototype']);
+const record = (value: unknown): value is Record<string, any> =>
+  !!value && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+const name = (value: string) => /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(value) && !reserved.has(value);
+
 export class QueryGuardian {
-  private static ALLOWED_COLLECTIONS = ['sales'];
-
-  private static ALLOWED_STAGES = new Set([
-    '$match',
-    '$group',
-    '$project',
-    '$sort',
-    '$limit',
-    '$unwind',
-    '$count',
-  ]);
-
-  private static ALLOWED_OPERATORS = new Set([
-    '$dateToString',
-    '$sum',
-    '$avg',
-    '$min',
-    '$max',
-    '$count',
-    '$first',
-    '$last',
-    '$push',
-    '$addToSet',
-    '$eq',
-    '$ne',
-    '$gt',
-    '$gte',
-    '$lt',
-    '$lte',
-    '$in',
-    '$nin',
-    '$and',
-    '$or',
-    '$not',
-    '$cond',
-    '$ifNull',
-    '$multiply',
-    '$divide',
-    '$add',
-    '$subtract',
-    '$concat',
-    '$substr',
-    '$toUpper',
-    '$toLower',
-    '$filter',
-    '$map',
-    '$size',
-    '$type',
-    '$arrayElemAt',
-    '$meta',
-  ]);
-
-  private static FORBIDDEN_KEYWORDS = [
-    '$where',
-    '$function',
-    '$accumulator',
-    '$out',
-    '$merge',
-    '$lookup',
-    '$graphLookup',
-    'mapreduce',
-    'eval',
-    'system.',
-    'javascript:',
-  ];
-
-  private static SCHEMA_FIELDS: Record<string, Set<string>> = {
-    sales: new Set([
-      '_id',
-      'date',
-      'region',
-      'product',
-      'category',
-      'revenue',
-      'unitsSold',
-      'customerSegment',
-      'createdAt',
-      'updatedAt',
-    ]),
-  };
-
-  public static validate(collection: string, pipeline: any[] = []): QueryValidationResult {
+  static validate(collection: string, pipeline: any[] = []): QueryValidationResult {
+    const dataset = getDataset();
+    if (!matchesDatasetScope(dataset)) return { valid: false, risk: 'HIGH', violations: ['Dataset access denied.'] };
+    const allowed = Object.keys(dataset.collections);
+    const spec = allowed.includes(collection) ? dataset.collections[collection] : undefined;
     const violations: string[] = [];
 
-    // 1. Validate collection existence
-    if (!collection || typeof collection !== 'string' || !this.ALLOWED_COLLECTIONS.includes(collection.toLowerCase())) {
-      violations.push(`Unknown collection: "${collection}". Allowed collections: ${this.ALLOWED_COLLECTIONS.join(', ')}.`);
+    if (!spec) violations.push(`Unknown collection: "${collection}". Allowed collections: ${allowed.join(', ')}.`);
+    if (!Array.isArray(pipeline) || pipeline.length < 1 || pipeline.length > 10) {
+      violations.push('Use a pipeline with 1 to 10 aggregation stage objects.');
+      return { valid: false, risk: 'HIGH', violations };
     }
 
-    // 2. Validate pipeline is array
-    if (!Array.isArray(pipeline) || pipeline.length === 0) {
-      violations.push('Pipeline must be a non-empty array of aggregation stage objects.');
-      return {
-        valid: false,
-        risk: 'HIGH',
-        violations,
-      };
-    }
-
-    // 3. Validate pipeline complexity (max 10 stages)
-    if (pipeline.length > 10) {
-      violations.push(`Pipeline complexity exceeded: maximum allowed stages is 10, got ${pipeline.length}.`);
-    }
-
-    const pipelineStr = JSON.stringify(pipeline);
-    const pipelineStrLower = pipelineStr.toLowerCase();
-
-    // 4. Check forbidden keywords ($where, $function, $out, $merge, eval, etc.)
-    for (const kw of this.FORBIDDEN_KEYWORDS) {
-      if (pipelineStrLower.includes(kw.toLowerCase())) {
-        violations.push(`Forbidden operator or JavaScript execution detected: "${kw}". Read-only analytics operations enforced.`);
-      }
-    }
-
-    const validFields = this.SCHEMA_FIELDS[collection.toLowerCase()] || new Set<string>();
-    const computedAliases = new Set<string>(['_id']);
-
-    // 5. Inspect individual pipeline stages
-    pipeline.forEach((stage, idx) => {
-      if (typeof stage !== 'object' || stage === null) {
-        violations.push(`Stage ${idx} is invalid: must be an object.`);
-        return;
-      }
-
-      const stageKeys = Object.keys(stage);
-      if (stageKeys.length === 0) {
-        violations.push(`Stage ${idx} is empty.`);
-        return;
-      }
-
-      for (const stageKey of stageKeys) {
-        // Stage whitelist check
-        if (!this.ALLOWED_STAGES.has(stageKey)) {
-          violations.push(`Unrecognized or forbidden stage: "${stageKey}". Allowed stages: $match, $group, $project, $sort, $limit, $unwind, $count.`);
-          continue;
-        }
-
-        const stageVal = stage[stageKey];
-
-        // Specific stage checks
-        if (stageKey === '$limit') {
-          if (typeof stageVal !== 'number' || stageVal > 1000 || stageVal < 1) {
-            violations.push(`Limit exceeded or invalid: requested limit ${stageVal} violates bounds (1 - 1000).`);
-          }
-        } else if (stageKey === '$group' || stageKey === '$project') {
-          // Register created aliases
-          if (typeof stageVal === 'object' && stageVal !== null) {
-            Object.keys(stageVal).forEach((alias) => computedAliases.add(alias));
-          }
-        }
-      }
-
-      // Traverse stage object to check operators & fields
-      this.traverseStage(stage, validFields, computedAliases, violations);
-    });
-
-    const isValid = violations.length === 0;
-    const sanitizedPipeline = [...pipeline];
-
-    // Enforce default limit if missing
-    const hasLimit = pipeline.some((stg) => typeof stg === 'object' && stg !== null && '$limit' in stg);
-    if (isValid && !hasLimit) {
-      sanitizedPipeline.push({ $limit: 1000 });
-    }
-
-    return {
-      valid: isValid,
-      risk: isValid ? 'LOW' : 'HIGH',
-      violations,
-      sanitizedPipeline,
-      error: violations.length > 0 ? violations.join(' | ') : undefined,
+    let fields = new Set((spec?.fields ?? []).filter((field) => field.role !== 'system').map((field) => field.name));
+    let visited = 0;
+    const checkField = (field: string) => {
+      if (!fields.has(field)) violations.push(`Unknown field: "${field}".`);
     };
-  }
 
-  private static traverseStage(
-    obj: any,
-    validFields: Set<string>,
-    computedAliases: Set<string>,
-    violations: string[],
-    parentKey?: string
-  ): void {
-    if (obj === null || obj === undefined) return;
-
-    if (typeof obj === 'string') {
-      // Check field references like "$revenue", "$unknownField"
-      if (obj.startsWith('$') && !obj.startsWith('$$')) {
-        const fieldName = obj.slice(1).split('.')[0];
-        // Ignore operators like $sum or valid schema/computed fields
-        if (
-          !this.ALLOWED_OPERATORS.has(obj) &&
-          !this.ALLOWED_STAGES.has(obj) &&
-          !validFields.has(fieldName) &&
-          !computedAliases.has(fieldName)
-        ) {
-          violations.push(`Unknown field: "${fieldName}".`);
-        }
+    function inspect(value: unknown, context: 'expression' | 'match' | 'condition', depth: number): void {
+      if (++visited > 1500 || depth > 16) { violations.push('Pipeline expressions exceed the complexity limit.'); return; }
+      if (typeof value === 'string' && context === 'expression' && value.startsWith('$')) {
+        if (value !== '$$NOW') checkField(value.slice(1));
+        return;
       }
-      return;
-    }
-
-    if (Array.isArray(obj)) {
-      obj.forEach((item) => this.traverseStage(item, validFields, computedAliases, violations, parentKey));
-      return;
-    }
-
-    if (typeof obj === 'object') {
-      for (const [key, val] of Object.entries(obj)) {
+      if (Array.isArray(value)) {
+        for (const child of value) {
+          if (visited > 1500) break;
+          inspect(child, context, depth + 1);
+        }
+        return;
+      }
+      if (!record(value) || isDateLiteral(value)) return;
+      for (const [key, child] of Object.entries(value)) {
+        if (visited > 1500) break;
+        if (reserved.has(key)) { violations.push(`Invalid key: "${key}".`); continue; }
         if (key.startsWith('$')) {
-          // Check if operator is allowed
-          if (!this.ALLOWED_STAGES.has(key) && !this.ALLOWED_OPERATORS.has(key)) {
-            violations.push(`Unrecognized operator: "${key}".`);
+          if (!operators.has(key)) {
+            violations.push(`Unrecognized operator: "${key}". Use only read-only operators and plain ISO dates.`);
+            continue;
           }
-        } else if (parentKey === '$match' || parentKey === '$sort') {
-          // In $match or $sort, object keys are field names
-          const fieldName = key.split('.')[0];
-          if (!validFields.has(fieldName) && !computedAliases.has(fieldName)) {
-            violations.push(`Unknown field: "${fieldName}".`);
-          }
+          inspect(child, key === '$expr' ? 'expression' : context, depth + 1);
+        } else if (context === 'match') {
+          checkField(key);
+          inspect(child, 'condition', depth + 1);
+        } else {
+          inspect(child, context, depth + 1);
         }
-        this.traverseStage(val, validFields, computedAliases, violations, key);
       }
     }
+
+    for (const stage of pipeline) {
+      if (!record(stage) || Object.keys(stage).length !== 1) { violations.push('Every stage must contain exactly one stage operator.'); continue; }
+      const [op, value] = Object.entries(stage)[0];
+      if (!stages.has(op)) { violations.push(`Unrecognized or forbidden stage: "${op}".`); continue; }
+
+      if (op === '$limit') {
+        if (!Number.isInteger(value) || value < 1 || value > 1000) violations.push('Limit must be an integer between 1 and 1000.');
+      } else if (op === '$count') {
+        if (typeof value !== 'string' || !name(value)) violations.push('Provide a valid count output field.');
+        else fields = new Set([value]);
+      } else if (op === '$unwind') {
+        if (typeof value !== 'string' || !value.startsWith('$')) violations.push('Use a field path for $unwind.');
+        else inspect(value, 'expression', 0);
+      } else if (!record(value)) {
+        violations.push(`${op} requires an object.`);
+      } else if (op === '$match') {
+        inspect(value, 'match', 0);
+      } else if (op === '$sort') {
+        for (const [key, direction] of Object.entries(value)) {
+          checkField(key);
+          if (direction !== 1 && direction !== -1) violations.push('Sort directions must be 1 or -1.');
+        }
+      } else {
+        const output = new Set<string>();
+        const exclusion = op === '$project' && Object.entries(value).every(([, expr]) => expr === 0 || expr === false);
+        if (exclusion) for (const field of fields) output.add(field);
+        if (op === '$project' && value._id !== 0 && value._id !== false && fields.has('_id')) output.add('_id');
+        for (const [key, expression] of Object.entries(value)) {
+          if (!name(key)) { violations.push(`Invalid output field: "${key}".`); continue; }
+          if (op === '$project' && [1, 0, true, false].includes(expression)) {
+            checkField(key);
+            if (expression === 0 || expression === false) { output.delete(key); continue; }
+          } else {
+            inspect(expression, 'expression', 0);
+          }
+          output.add(key);
+          if (record(expression) && Object.keys(expression).every((part) => name(part))) {
+            Object.keys(expression).forEach((part) => output.add(`${key}.${part}`));
+          }
+        }
+        fields = output;
+      }
+    }
+
+    if (spec && !violations.length) {
+      try { coerceDates(pipeline, dateFieldsOf(dataset, collection)); }
+      catch (err) { violations.push((err as Error).message); }
+    }
+    const errors = [...new Set(violations)];
+    return { valid: !errors.length, risk: errors.length ? 'HIGH' : 'LOW', violations: errors,
+      sanitizedPipeline: errors.length ? undefined : pipeline, error: errors.join(' | ') || undefined };
   }
 }

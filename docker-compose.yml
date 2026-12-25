@@ -1,0 +1,48 @@
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    command: ["mongod", "--setParameter", "diagnosticDataCollectionEnabled=false"]
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    environment:
+      MONGODB_URI: mongodb://mongo:27017/insightai
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      OFFLINE_MODE: "true"
+      BIND_HOST: 0.0.0.0
+      PORT: 5000
+      SAMPLE_DATASETS_DIR: /app/sample-datasets
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:5000:5000"
+    volumes:
+      - ./sample-datasets:/app/sample-datasets:ro
+      - ./backend/evals/results:/app/evals/results:ro
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:80"
+    depends_on:
+      - backend
+
+volumes:
+  mongo-data:

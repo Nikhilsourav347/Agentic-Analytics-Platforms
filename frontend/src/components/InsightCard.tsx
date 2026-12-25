@@ -1,5 +1,6 @@
 import React from 'react';
-import { Lightbulb, CheckCircle2, AlertTriangle, Info, ArrowDownRight } from 'lucide-react';
+import { Lightbulb, CheckCircle2, AlertTriangle, Info, ArrowDownRight, ArrowUpRight } from 'lucide-react';
+import { changeDirection } from '../utils/format';
 
 interface InsightCardProps {
   insight: {
@@ -62,21 +63,33 @@ export const InsightCard: React.FC<InsightCardProps> = ({ insight }) => {
                 return (
                   <div
                     key={idx}
-                    className="flex items-center justify-between p-3 rounded-xl bg-white border border-slate-200 text-xs shadow-sm"
+                    className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-white border border-slate-200 text-xs shadow-sm"
                   >
-                    <div className="flex items-center space-x-2.5">
+                    <div className="flex min-w-0 items-center space-x-2.5">
                       <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold flex items-center gap-1 ${badgeStyle}`}>
                         {icon} {item.type}
                       </span>
-                      <span className="font-semibold text-slate-700">{item.label}</span>
+                      <span className="font-semibold text-slate-700 truncate">{item.label}</span>
                     </div>
 
                     <div className="flex items-center space-x-2">
-                      {item.value && <span className="text-slate-500 font-mono text-[11px]">{item.value}</span>}
-                      <span className="font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-100 flex items-center">
-                        <ArrowDownRight className="h-3 w-3 mr-0.5" />
-                        {item.change}
-                      </span>
+                      {item.value && <span className="text-slate-500 font-mono text-[11px] text-right">{String(item.value)}</span>}
+                      {(() => {
+                        const direction = changeDirection(item.change);
+                        const style =
+                          direction === 'down'
+                            ? 'text-rose-600 bg-rose-50 border-rose-100'
+                            : direction === 'up'
+                              ? 'text-emerald-600 bg-emerald-50 border-emerald-100'
+                              : 'text-slate-600 bg-slate-50 border-slate-200';
+                        return (
+                          <span className={`font-bold px-2 py-0.5 rounded-md border flex items-center whitespace-nowrap ${style}`}>
+                            {direction === 'down' && <ArrowDownRight className="h-3 w-3 mr-0.5" />}
+                            {direction === 'up' && <ArrowUpRight className="h-3 w-3 mr-0.5" />}
+                            {item.change}
+                          </span>
+                        );
+                      })()}
                     </div>
                   </div>
                 );

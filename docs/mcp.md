@@ -1,40 +1,22 @@
-# Model Context Protocol (MCP) MongoDB Specification
+# Local MCP integration
 
-## Data Access Boundary
-AI Agents NEVER directly query MongoDB directly via Mongoose sockets. All data interactions pass exclusively through standard MCP tools.
+The HTTP analytics workflow calls the in-process MCP registry. The optional stdio server uses the same Query Guardian and MongoDB tools.
 
-## Supported Tools
+Set `MCP_USERNAME` and `MCP_PASSWORD` in the process environment of the local MCP caller. Supply them from the client's local secret manager when available. Use an enabled InsightAI account with only the datasets the client needs.
 
-### 1. `get_schema()`
-Returns collection schema definitions:
-```json
-{
-  "tables": [
-    {
-      "name": "sales",
-      "columns": [
-        { "name": "date", "type": "DATE" },
-        { "name": "month", "type": "STRING" },
-        { "name": "region", "type": "STRING" },
-        { "name": "product", "type": "STRING" },
-        { "name": "category", "type": "STRING" },
-        { "name": "revenue", "type": "NUMBER" },
-        { "name": "units_sold", "type": "NUMBER" },
-        { "name": "customer_segment", "type": "STRING" }
-      ]
-    }
-  ]
-}
+```powershell
+npm.cmd --prefix backend run mcp
 ```
 
-### 2. `execute_analytics_query(collection, pipeline)`
-Executes a validated read-only aggregation pipeline:
-```json
-{
-  "success": true,
-  "columns": ["month", "revenue"],
-  "rows": [{ "month": "2026-08", "revenue": 100000 }, { "month": "2026-09", "revenue": 82000 }],
-  "rowCount": 2,
-  "executionTimeMs": 18
-}
-```
+After building, you can run `node dist/mcp/stdioServer.js` from `backend/`. The working directory determines which `.env` file is loaded.
+
+| Tool | Purpose |
+| --- | --- |
+| `list_datasets` | List datasets accessible to the account |
+| `get_schema` | Inspect fields and date range of the authorized dataset |
+| `execute_query` | Validate and run a read-only aggregation against an authorized collection |
+| `ask_question` | Run the analytics workflow, optionally keeping context under an account-scoped session ID |
+
+Provide `datasetId` where applicable to select an authorized dataset explicitly. Otherwise the server uses the account's active or default accessible dataset. The server checks permissions again when the account or assignment changes. Password resets invalidate an existing MCP authentication context.
+
+The MongoDB tool applies execution time and row limits. Inline stdio output is capped at 200 rows. Keep the MCP client local when handling private data.

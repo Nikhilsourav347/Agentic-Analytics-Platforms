@@ -9,34 +9,42 @@ interface HelpGuideViewProps {
 export const HelpGuideView: React.FC<HelpGuideViewProps> = ({ setActiveTab, onAskQuestion }) => {
   const [openFaq, setOpenFaq] = useState<number | null>(0);
 
+  const steps = [
+    { title: 'Pick a dataset', desc: 'Open Data to use the Sales or HR sample, or upload your own CSV with a date column and number columns.' },
+    { title: 'Ask a question', desc: 'Type or speak a question in Ask AI. Follow-ups such as "Break that down by product" use the answer before them.' },
+    { title: 'Check the answer', desc: 'Read the summary, the headline numbers and the evidence. Open "How this was calculated" to see the query and edit it.' },
+    { title: 'Keep what matters', desc: 'Every answer is added to the Dashboard, which also shows a "What changed" briefing of the biggest movers.' },
+  ];
+
   const faqs = [
     {
-      q: 'How does the AI understand my business data?',
-      a: 'InsightAI uses a combination of natural language processing and our proprietary Model Context Protocol (MCP). It dynamically queries your connected databases in real-time, meaning it always has access to your latest data schema and records without needing manual syncing.'
+      q: 'Where do the numbers come from?',
+      a: 'Every number is computed by a read-only MongoDB query on the active dataset. The model only writes the wording. A sentence that adds a number, place, product, month or cause that is not in the computed evidence is rejected, and the plain engine summary is shown instead.',
     },
     {
-      q: 'Is my data stored securely?',
-      a: 'Yes. InsightAI uses read-only queries against your connected databases. We do not store your raw business data on our servers. All queries are audited and logged.'
+      q: 'Is my data safe here?',
+      a: 'The app has no sign-in, so anyone who can reach it can ask questions, upload datasets and delete uploads. Use sample or non-sensitive data only. Queries are read-only and every query is recorded in the audit log.',
     },
     {
-      q: 'Why did an agent query fail?',
-      a: 'Queries typically fail if the question is too ambiguous, or if the relevant data source is disconnected. You can check the Agent Trace dropdown on any failed response to see exactly where the orchestration failed.'
+      q: 'Why does an answer say "Fallback rules"?',
+      a: 'The language model was unavailable or rate-limited for that step, so the rules and templates produced the answer. Open the trace for the step to see the error. The numbers are still computed from the data.',
     },
     {
-      q: 'Can I connect a custom internal API?',
-      a: 'Yes, enterprise plans allow configuring custom MCP servers that can connect to internal APIs or proprietary data warehouses. Head to Settings > Data Sources to manage connections.'
-    }
+      q: 'What kinds of question work best?',
+      a: 'Totals, trends, rankings by a field, top N, root cause of a change ("why did ... drop"), and forecasts for the next month. Questions that name a specific month, ask for an average, or compare several filters take a little longer, because the model plans the query.',
+    },
   ];
 
   const suggestedQuestions = [
-    "What was our revenue last quarter?",
-    "Show me the department distribution",
-    "Which region performed best in Q3?",
-    "Why did sales decrease last month?"
+    'What was total revenue last month?',
+    'Show monthly sales for the last 12 months',
+    'Which region has the highest sales?',
+    'Why did sales decrease last month?',
+    'Forecast revenue for next month',
   ];
 
   const handleAsk = (q: string) => {
-    setActiveTab('Ask AI');
+    setActiveTab('Ask Agent');
     if (onAskQuestion) {
       onAskQuestion(q);
     }
@@ -53,12 +61,7 @@ export const HelpGuideView: React.FC<HelpGuideViewProps> = ({ setActiveTab, onAs
           </h2>
           <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
             <div className="space-y-6">
-              {[
-                { title: 'Connect a data source', desc: 'Go to Settings and add your PostgreSQL or MongoDB connection string.' },
-                { title: 'Ask a question', desc: 'Head to the Ask AI workspace and type a question in natural language.' },
-                { title: 'Review the insights', desc: 'The AI will generate interactive charts and narrative insights based on live data.' },
-                { title: 'Save your dashboards', desc: 'Pin useful charts to your Saved Dashboards for quick access later.' }
-              ].map((step, i) => (
+              {steps.map((step, i) => (
                 <div key={i} className="flex gap-4">
                   <div className="h-8 w-8 rounded-full bg-blue-50 text-blue-600 font-bold flex items-center justify-center shrink-0 border border-blue-100">
                     {i + 1}
@@ -81,7 +84,7 @@ export const HelpGuideView: React.FC<HelpGuideViewProps> = ({ setActiveTab, onAs
               const isOpen = openFaq === i;
               return (
                 <div key={i} className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm transition-all duration-200">
-                  <button 
+                  <button
                     onClick={() => setOpenFaq(isOpen ? null : i)}
                     className="w-full text-left px-5 py-4 flex items-center justify-between hover:bg-slate-50 transition-colors focus:outline-none"
                   >
@@ -106,9 +109,9 @@ export const HelpGuideView: React.FC<HelpGuideViewProps> = ({ setActiveTab, onAs
             <h3 className="font-bold text-slate-800">Questions to try</h3>
           </div>
           <div className="space-y-2">
-            {suggestedQuestions.map((q, i) => (
-              <button 
-                key={i}
+            {suggestedQuestions.map((q) => (
+              <button
+                key={q}
                 onClick={() => handleAsk(q)}
                 className="w-full text-left px-4 py-3 bg-white border border-slate-200 rounded-lg text-sm text-slate-600 hover:border-blue-300 hover:text-blue-700 hover:shadow-sm transition-all group flex justify-between items-center"
               >
@@ -122,8 +125,8 @@ export const HelpGuideView: React.FC<HelpGuideViewProps> = ({ setActiveTab, onAs
         <div className="bg-slate-800 rounded-2xl p-6 text-white shadow-lg relative overflow-hidden">
           <div className="absolute top-0 right-0 w-32 h-32 bg-blue-500/20 blur-2xl rounded-full -mr-10 -mt-10"></div>
           <h3 className="font-bold text-lg mb-2 relative z-10">Need a hand?</h3>
-          <p className="text-sm text-slate-300 mb-6 relative z-10">Check your data source connections or configure your workspace.</p>
-          <button 
+          <p className="text-sm text-slate-300 mb-6 relative z-10">Check that the backend, the database and the model are connected.</p>
+          <button
             onClick={() => setActiveTab('Settings')}
             className="w-full bg-white text-slate-900 font-medium py-2.5 rounded-lg text-sm hover:bg-slate-100 transition-colors flex items-center justify-center gap-2 relative z-10"
           >

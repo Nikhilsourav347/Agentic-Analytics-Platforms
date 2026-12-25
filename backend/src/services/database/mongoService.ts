@@ -1,65 +1,36 @@
 import mongoose from 'mongoose';
-import dns from 'dns';
-
-// Configure DNS resolution on Windows for SRV records (mongodb+srv://)
-try {
-  dns.setServers(['8.8.8.8', '1.1.1.1']);
-} catch {
-  // Ignore fallback if restricted
-}
+import { getConfig } from '../../config/env.js';
 
 export class MongoService {
-  private static instance: MongoService;
-  private isConnected: boolean = false;
+  private static instance = new MongoService();
+  private connecting?: Promise<void>;
 
   private constructor() {}
 
   public static getInstance(): MongoService {
-    if (!MongoService.instance) {
-      MongoService.instance = new MongoService();
-    }
-    return MongoService.instance;
+    return this.instance;
   }
 
   public async connect(): Promise<void> {
-    if (this.isConnected && mongoose.connection.readyState === 1) return;
-
-    const mongoUri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/agentverse';
-    const dbName = process.env.DB_NAME || 'agentverse';
-
-    try {
-      const conn = await mongoose.connect(mongoUri, {
-        dbName,
-        serverSelectionTimeoutMS: 5000,
-      });
-      this.isConnected = true;
-      console.log(`🔌 MongoDB connection established to ${conn.connection.host}/${conn.connection.name}`);
-    } catch (err: any) {
-      console.error('❌ Failed to connect to MongoDB URI:', err.message);
-
-      // Auto-fallback to local MongoDB if remote connection fails
-      if (!mongoUri.includes('127.0.0.1') && !mongoUri.includes('localhost')) {
-        console.log('🔄 Attempting fallback to local MongoDB (mongodb://127.0.0.1:27017/agentverse)...');
-        try {
-          const fallbackConn = await mongoose.connect('mongodb://127.0.0.1:27017/agentverse', {
-            serverSelectionTimeoutMS: 3000,
-          });
-          this.isConnected = true;
-          console.log(`🔌 Connected to fallback local MongoDB: ${fallbackConn.connection.host}/${fallbackConn.connection.name}`);
-          return;
-        } catch (fallbackErr: any) {
-          console.error('❌ Local MongoDB fallback also failed:', fallbackErr.message);
-        }
-      }
-      throw err;
-    }
+    if (mongoose.connection.readyState === 1) return;
+    const config = getConfig();
+    this.connecting ??= mongoose.connect(config.mongoUri, {
+      dbName: config.dbName,
+      serverSelectionTimeoutMS: 3500,
+      socketTimeoutMS: 12000,
+      directConnection: config.offlineMode,
+      maxPoolSize: 8,
+    }).then(() => undefined).catch(() => {
+      throw new Error('MONGODB_UNAVAILABLE: Start your local MongoDB server and check MONGODB_URI.');
+    }).finally(() => {
+      this.connecting = undefined;
+    });
+    await this.connecting;
   }
 
   public async getNativeDb() {
     await this.connect();
-    if (!mongoose.connection.db) {
-      throw new Error('MongoDB connection not established.');
-    }
+    if (!mongoose.connection.db) throw new Error('MONGODB_UNAVAILABLE: MongoDB has no active database connection.');
     return mongoose.connection.db;
   }
 }

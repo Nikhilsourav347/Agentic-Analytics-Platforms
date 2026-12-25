@@ -1,0 +1,20 @@
+{
+  "name": "agentverse-workspace",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently -n backend,frontend -c blue,green \"npm:dev:backend\" \"npm:dev:frontend\"",
+    "dev:backend": "npm --prefix backend run dev:watch",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "install:all": "npm install && npm --prefix backend install && npm --prefix frontend install && npm --prefix database install",
+    "seed": "npm --prefix backend run seed",
+    "test": "npm --prefix backend test",
+    "typecheck": "npm --prefix backend run typecheck && npm --prefix frontend run typecheck",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build",
+    "check": "npm run typecheck && npm test && npm run build",
+    "eval": "npm --prefix backend run eval --",
+    "seed:hr": "npm --prefix backend run seed:hr"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

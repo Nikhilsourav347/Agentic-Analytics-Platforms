@@ -1,58 +1,42 @@
 import React from 'react';
-import { Calendar, Sun, Bell } from 'lucide-react';
+import { LogOut, Menu, Moon, Sun } from 'lucide-react';
+
+import { roleName, User } from '../services/workspace';
 
 interface HeaderProps {
+  user: User;
+  onLogout: () => void;
   title: string;
   subtitle: string;
-  onMenuClick?: () => void;
+  theme: 'light' | 'dark';
+  onThemeToggle: () => void;
+  onMenuClick: () => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({ title, subtitle, onMenuClick }) => {
-  return (
-    <header className="bg-white/80 backdrop-blur-xl border-b border-slate-200 px-8 py-5 z-40 sticky top-0">
-      <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center justify-between gap-4">
-        {/* Page Context */}
-        <div className="flex items-center space-x-3">
-          {onMenuClick && (
-            <button onClick={onMenuClick} className="md:hidden p-2 -ml-2 text-slate-600 hover:bg-slate-100 rounded-lg">
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" /></svg>
-            </button>
-          )}
-          <div>
-            <h2 className="text-xl font-bold text-slate-800 tracking-tight">{title}</h2>
-            <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>
-          </div>
-        </div>
-
-        {/* Right Actions */}
-        <div className="flex items-center space-x-4">
-          {/* Date Picker Pill */}
-          <div className="flex items-center space-x-2 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 text-xs font-medium shadow-sm">
-            <Calendar className="h-3.5 w-3.5 text-slate-400" />
-            <span>Jan 2026 - Dec 2026</span>
-          </div>
-
-          <div className="h-4 w-px bg-slate-200"></div>
-
-          <button className="text-slate-400 hover:text-slate-600 transition">
-            <Sun className="h-4 w-4" />
-          </button>
-          
-          <button className="text-slate-400 hover:text-slate-600 transition relative">
-            <Bell className="h-4 w-4" />
-            <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-blue-500"></span>
-          </button>
-
-          {/* User Badge */}
-          <div className="flex items-center space-x-2 pl-2">
-            <div className="h-7 w-7 rounded-full bg-blue-100 flex items-center justify-center text-xs font-bold text-blue-700 border border-blue-200">
-              A
-            </div>
-            <span className="text-sm font-semibold text-slate-700">Admin</span>
-          </div>
-        </div>
+export const Header: React.FC<HeaderProps> = ({ title, subtitle, theme, onThemeToggle, onMenuClick, user, onLogout }) => (
+  <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur-lg">
+    <div className="mx-auto flex max-w-[1600px] items-center gap-3 px-4 py-4 md:px-8">
+      <button aria-label="Open navigation" onClick={onMenuClick} className="grid size-10 place-items-center rounded-lg border border-slate-200 md:hidden">
+        <Menu size={19} />
+      </button>
+      <div className="min-w-0 flex-1">
+        <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
+        <p className="text-xs text-slate-500">{subtitle}</p>
       </div>
-    </header>
-  );
-};
-
+      <button aria-label={theme === 'dark' ? 'Use light theme' : 'Use dark theme'} onClick={onThemeToggle}
+        className="grid size-10 shrink-0 place-items-center rounded-lg border border-slate-200 transition hover:border-blue-400 hover:text-blue-600">
+        {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+      </button>
+      <details className="relative">
+        <summary aria-label="Profile menu" className="flex cursor-pointer list-none items-center gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5">
+          <span className="grid size-7 place-items-center rounded-lg bg-blue-50 text-xs font-semibold text-blue-700">{user.name.slice(0, 1).toUpperCase()}</span>
+          <span className="hidden text-left text-xs sm:block"><strong className="block max-w-28 truncate">{user.name}</strong><span className="text-slate-500">{roleName[user.role]}</span></span>
+        </summary>
+        <div className="absolute right-0 z-40 mt-2 min-w-44 rounded-xl border border-slate-200 bg-white p-2 shadow-lg">
+          <p className="px-2 py-1 text-xs text-slate-500">{roleName[user.role]}</p>
+          <button onClick={onLogout} className="flex w-full items-center gap-2 rounded-lg p-2 text-sm hover:bg-slate-50"><LogOut size={15} /> Sign out</button>
+        </div>
+      </details>
+    </div>
+  </header>
+);

@@ -39,7 +39,9 @@ const seedDatabase = async () => {
       for (const region of regions) {
         for (const product of products) {
           const category = categories[product];
-          const segment = segments[(day + product.length + region.length) % segments.length];
+          // Use list positions, not name lengths: every product name has the same length, which
+          // made this always pick the same segment as the insert filter below (only "Retail").
+          const segment = segments[(day + products.indexOf(product) + 2 * regions.indexOf(region)) % segments.length];
 
           let weight = 1.0;
 

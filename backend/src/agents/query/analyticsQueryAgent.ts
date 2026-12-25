@@ -1,13 +1,19 @@
-import { MCPServer } from '../../mcp/server/mcpServer.js';
-import { QueryGuardian } from '../../security/queryGuardian.js';
-import { LLMService } from '../../services/llm/llmService.js';
-import { QUERY_AGENT_SYSTEM_PROMPT, QUERY_AGENT_REPAIR_PROMPT } from '../../prompts/query-agent.prompt.js';
+import { checkResultShape } from '../../services/analytics/resultShape.js';
+import { Agent, RunContext } from '../../core/context.js';
+import { tryLLM } from '../../core/llmStep.js';
+import { buildQueryAgentPrompt, compactSchema, intentGuidance, QUERY_AGENT_REPAIR_PROMPT } from '../../prompts/query-agent.prompt.js';
+import { formatTimeContext, timeContextFromSchema } from '../../services/query/timeContext.js';
+import { QueryGuardian, QueryValidationResult } from '../../security/queryGuardian.js';
+import { QueryPlanSchema, QueryResultData } from '../../types/contracts.js';
 import { FallbackHandler } from '../../utils/fallbackHandler.js';
+import { buildTemplatePlan, TemplatePlan } from '../../services/query/queryTemplates.js';
 
 export interface AnalyticsQueryAgentInput {
   question: string;
   intent?: any;
   schema?: any;
+  /** User-edited pipeline. Used as-is: validated and executed, never rewritten by the model. */
+  pipeline?: Record<string, any>[];
 }
 
 export interface AnalyticsQueryAgentResponse {
@@ -15,177 +21,262 @@ export interface AnalyticsQueryAgentResponse {
   collection: string;
   pipeline: any[];
   explanation: string;
-  data?: {
-    columns: string[];
-    rows: Record<string, any>[];
-    rowCount?: number;
-    executionTimeMs?: number;
-  };
+  data?: QueryResultData;
   error?: string;
   violations?: string[];
   repaired?: boolean;
 }
 
-export class AnalyticsQueryAgent {
-  public static async execute(input: AnalyticsQueryAgentInput): Promise<AnalyticsQueryAgentResponse> {
-    const question = input.question;
-    const intent = input.intent || {};
+interface Plan {
+  collection: string;
+  pipeline: any[];
+  explanation: string;
+}
 
-    // 1. Fetch schema if not supplied
-    let schema = input.schema;
-    if (!schema) {
-      try {
-        const mcpServer = MCPServer.getInstance();
-        schema = await mcpServer.callTool('get_schema');
-      } catch (err) {
-        schema = { collections: [{ name: 'sales', fields: ['date', 'region', 'product', 'category', 'revenue', 'unitsSold', 'customerSegment'] }] };
+export class AnalyticsQueryAgent implements Agent<AnalyticsQueryAgentInput, AnalyticsQueryAgentResponse> {
+  public readonly name = 'Analytics Query Agent';
+
+  public async run(input: AnalyticsQueryAgentInput, ctx: RunContext): Promise<AnalyticsQueryAgentResponse> {
+    const { question } = input;
+    const intent = input.intent ?? {};
+    const schema = input.schema ?? (await ctx.mcp.getSchema());
+    let repaired = false;
+
+    // Exact date ranges for "last month", "last 3 months", etc., so the model never computes dates.
+    const collection = ctx.dataset.primaryCollection;
+    const dateField = ctx.dataset.collections[collection]?.dateField ?? 'date';
+    const time = timeContextFromSchema(schema, collection, ctx.config.timeAnchor);
+    const timeRules = formatTimeContext(time, dateField);
+    const template = buildTemplatePlan(intent, question, ctx.dataset, time);
+    const systemPrompt = buildQueryAgentPrompt(ctx.dataset, timeRules);
+    const guidance = intentGuidance(ctx.dataset, intent?.intent);
+
+    // 1. Generate a pipeline (LLM, with deterministic fallback)
+    const userPipeline = input.pipeline;
+    let plan = await ctx.tracer.step({ agent: this.name, action: 'Generate aggregation pipeline' }, async (step) => {
+      if (userPipeline) {
+        step.setSource('user');
+        step.detail({ method: 'edited by user', stages: userPipeline.map((s) => Object.keys(s)[0]) });
+        return { collection, pipeline: userPipeline, explanation: 'Pipeline edited by the user.' };
       }
-    }
-
-    let collection = 'sales';
-    let pipeline: any[] = [];
-    let explanation = '';
-    let isRepaired = false;
-
-    // 2. Initial Generation via LLM with Fallback
-    try {
-      const userPrompt = `Question: "${question}"\nIntent: ${JSON.stringify(intent)}\nSchema: ${JSON.stringify(schema)}`;
-      const llmResult = await LLMService.getInstance().generateStructured<{ collection?: string; pipeline?: any[]; explanation?: string }>(
-        QUERY_AGENT_SYSTEM_PROMPT,
-        userPrompt
-      );
-
-      if (llmResult && Array.isArray(llmResult.pipeline) && llmResult.pipeline.length > 0) {
-        collection = llmResult.collection || 'sales';
-        pipeline = llmResult.pipeline;
-        explanation = llmResult.explanation || `Generated pipeline for: "${question}"`;
+      // Standard intents get a pipeline built from the intent: no model call, no repair round trips.
+      if (ctx.config.fastPath && template?.supported) {
+        step.setSource('template');
+        step.detail({ method: 'template', stages: template.pipeline.map((s) => Object.keys(s)[0]), explanation: template.explanation });
+        return { collection: template.collection, pipeline: template.pipeline, explanation: template.explanation };
       }
-    } catch (err) {
-      // Fallback generator
-      const fallback = FallbackHandler.getFallbackPlan(question);
-      pipeline = fallback.pipeline;
-      explanation = fallback.explanation;
+      if (template && !template.supported) step.detail({ templateSkipped: template.reason });
+      const userPrompt = `Question: "${question}"\nIntent: ${JSON.stringify(intent)}${guidance}\nSchema: ${compactSchema(schema)}`;
+      const generated = await tryLLM(ctx, step, {
+        label: 'query-plan',
+        role: 'query',
+        system: systemPrompt,
+        user: userPrompt,
+        schema: QueryPlanSchema,
+        cacheable: false, // only known to be good after the guardian and the database accept it
+      });
+      const result = generated
+        ? this.toPlan(ctx, generated, `Generated pipeline for: "${question}"`)
+        : this.fallbackPlan(ctx, question, step, '', template);
+      step.detail({ stages: result.pipeline.map((s) => Object.keys(s)[0]), explanation: result.explanation });
+      return result;
+    });
+
+    // 2. Validate with the Query Guardian
+    let validation = await this.guard(ctx, plan);
+
+    if (!validation.valid && userPipeline) {
+      return {
+        success: false,
+        collection: plan.collection,
+        pipeline: plan.pipeline,
+        explanation: 'The edited pipeline was rejected by the Query Guardian.',
+        error: `SECURITY_REJECTION: ${validation.violations.join(' | ')}`,
+        violations: validation.violations,
+      };
     }
-
-    if (!pipeline || pipeline.length === 0) {
-      const fallback = FallbackHandler.getFallbackPlan(question);
-      pipeline = fallback.pipeline;
-      explanation = fallback.explanation;
-    }
-
-    // 3. Step 1: Query Guardian Validation
-    let validation = QueryGuardian.validate(collection, pipeline);
-
-    // 4. ONE Repair Attempt if Query Guardian Validation Fails
+    // 3. One repair attempt if the guardian rejects the pipeline
     if (!validation.valid) {
-      console.warn(`⚠️ [AnalyticsQueryAgent] Query Guardian validation failed: ${validation.violations.join(' | ')}. Executing 1-time Repair...`);
-      isRepaired = true;
-
-      try {
-        const repairPromptStr = QUERY_AGENT_REPAIR_PROMPT(question, schema, pipeline, validation.violations.join(' | '));
-        const repairedLlm = await LLMService.getInstance().generateStructured<{ collection?: string; pipeline?: any[]; explanation?: string }>(
-          QUERY_AGENT_SYSTEM_PROMPT,
-          repairPromptStr
-        );
-
-        if (repairedLlm && Array.isArray(repairedLlm.pipeline) && repairedLlm.pipeline.length > 0) {
-          pipeline = repairedLlm.pipeline;
-          explanation = repairedLlm.explanation || `Repaired pipeline for: "${question}"`;
-        } else {
-          // Use deterministic fallback repair
-          const fallback = FallbackHandler.getFallbackPlan(question);
-          pipeline = fallback.pipeline;
-          explanation = `Repaired via fallback: ${fallback.explanation}`;
-        }
-      } catch (err) {
-        const fallback = FallbackHandler.getFallbackPlan(question);
-        pipeline = fallback.pipeline;
-        explanation = `Repaired via fallback: ${fallback.explanation}`;
-      }
-
-      // Re-validate after repair
-      validation = QueryGuardian.validate(collection, pipeline);
+      repaired = true;
+      plan = await this.repair(ctx, question, schema, plan, validation.violations.join(' | '), systemPrompt, guidance, template);
+      validation = await this.guard(ctx, plan);
       if (!validation.valid) {
         return {
           success: false,
-          collection,
-          pipeline,
+          collection: plan.collection,
+          pipeline: plan.pipeline,
           explanation: 'Query Guardian validation failed after repair attempt.',
           error: `SECURITY_REJECTION: ${validation.violations.join(' | ')}`,
           violations: validation.violations,
-          repaired: isRepaired,
+          repaired,
         };
       }
     }
 
-    const safePipeline = validation.sanitizedPipeline || pipeline;
+    // 4. Execute through the MCP boundary
+    let safePipeline = validation.sanitizedPipeline || plan.pipeline;
+    let response = await ctx.mcp.executeQuery(plan.collection, safePipeline);
 
-    // 5. Step 2: Execute Query via MCP
-    const mcpServer = MCPServer.getInstance();
-    let mcpResponse = await mcpServer.callTool('execute_query', {
-      collection,
-      pipeline: safePipeline,
-    });
-
-    // 6. ONE Repair Attempt if MCP Execution Fails
-    if (!mcpResponse.success) {
-      console.warn(`⚠️ [AnalyticsQueryAgent] MCP Execution failed: ${mcpResponse.error}. Executing 1-time Repair...`);
-      isRepaired = true;
-
-      try {
-        const repairPromptStr = QUERY_AGENT_REPAIR_PROMPT(question, schema, safePipeline, mcpResponse.error || 'Execution Error');
-        const repairedLlm = await LLMService.getInstance().generateStructured<{ collection?: string; pipeline?: any[]; explanation?: string }>(
-          QUERY_AGENT_SYSTEM_PROMPT,
-          repairPromptStr
-        );
-
-        if (repairedLlm && Array.isArray(repairedLlm.pipeline) && repairedLlm.pipeline.length > 0) {
-          const repairedVal = QueryGuardian.validate(collection, repairedLlm.pipeline);
-          if (repairedVal.valid) {
-            pipeline = repairedVal.sanitizedPipeline || repairedLlm.pipeline;
-            explanation = repairedLlm.explanation || `Repaired pipeline after execution error`;
-            mcpResponse = await mcpServer.callTool('execute_query', { collection, pipeline });
-          }
-        }
-      } catch (err) {
-        // Fallback execution
-        const fallback = FallbackHandler.getFallbackPlan(question);
-        const fallbackVal = QueryGuardian.validate(collection, fallback.pipeline);
-        if (fallbackVal.valid) {
-          pipeline = fallbackVal.sanitizedPipeline || fallback.pipeline;
-          explanation = `Repaired via fallback: ${fallback.explanation}`;
-          mcpResponse = await mcpServer.callTool('execute_query', { collection, pipeline });
-        }
+    if (!response.success && userPipeline) {
+      return { success: false, collection: plan.collection, pipeline: safePipeline, explanation: 'The edited pipeline failed to run.', error: response.error || 'MCP_EXECUTION_FAILED' };
+    }
+    // 5. One repair attempt if execution fails
+    if (!response.success && !repaired && !/^MONGODB_UNAVAILABLE|^RESULT_LIMIT/.test(response.error ?? '')) {
+      repaired = true;
+      const retryPlan = await this.repair(ctx, question, schema, { ...plan, pipeline: safePipeline }, response.error || 'Execution error', systemPrompt, guidance, template);
+      const retryValidation = await this.guard(ctx, retryPlan);
+      if (retryValidation.valid) {
+        plan = retryPlan;
+        safePipeline = retryValidation.sanitizedPipeline || retryPlan.pipeline;
+        response = await ctx.mcp.executeQuery(plan.collection, safePipeline);
       }
-
-      if (!mcpResponse.success) {
+      if (!response.success) {
         return {
           success: false,
-          collection,
-          pipeline,
-          explanation: 'MCP Query execution failed after repair attempt.',
-          error: mcpResponse.error || 'MCP_EXECUTION_FAILED',
-          repaired: isRepaired,
+          collection: plan.collection,
+          pipeline: safePipeline,
+          explanation: 'MCP query execution failed after repair attempt.',
+          error: response.error || 'MCP_EXECUTION_FAILED',
+          repaired,
         };
       }
     }
 
-    // 7. Return Structured Successful Result
-    const rows = mcpResponse.rows || mcpResponse.data || [];
-    const columns = mcpResponse.columns || (rows.length > 0 ? Object.keys(rows[0]) : []);
+    if (!response.success) return { ...plan, success: false, error: response.error ?? 'MCP_EXECUTION_FAILED', repaired };
+    let rows = response.rows || response.data || [];
 
+    // 6. The result must answer the question that was classified. One repair if the shape is wrong;
+    //    if the repair is no better, keep the original (valid, executed) result.
+    const shapeProblem = await ctx.tracer.step({ agent: this.name, action: 'Check result shape' }, async (step) => {
+      step.setSource('engine');
+      const problem = checkResultShape(intent, rows, question);
+      step.detail({ rows: rows.length, problem: problem ?? 'none' });
+      return problem;
+    });
+    if (shapeProblem && !repaired && !userPipeline) {
+      repaired = true;
+      const retryPlan = await this.repair(ctx, question, schema, { ...plan, pipeline: safePipeline }, `Wrong result shape: ${shapeProblem}`, systemPrompt, guidance, template);
+      const retryValidation = await this.guard(ctx, retryPlan);
+      if (retryValidation.valid) {
+        const retryPipeline = retryValidation.sanitizedPipeline || retryPlan.pipeline;
+        const retry = await ctx.mcp.executeQuery(retryPlan.collection, retryPipeline);
+        const retryRows = retry.rows || retry.data || [];
+        if (retry.success && retryRows.length > 0 && !checkResultShape(intent, retryRows, question)) {
+          plan = retryPlan;
+          safePipeline = retryPipeline;
+          response = retry;
+          rows = retryRows;
+        }
+      }
+    }
+    // For supported questions, verify a model query against the independently built template.
+    // Both plans go through MCP and the guardian; equivalence includes every returned value.
+    if (!userPipeline && template?.supported && JSON.stringify(safePipeline) !== JSON.stringify(template.pipeline)) {
+      const reference = await ctx.tracer.step({ agent: this.name, action: 'Verify query results' }, async (step) => {
+        step.setSource('engine');
+        const expected = await ctx.mcp.executeQuery(template.collection, template.pipeline);
+        if (!expected.success) {
+          step.fail(expected.error ?? 'Could not verify the answer.');
+          return null;
+        }
+        const verified = expected.rows ?? expected.data ?? [];
+        const matches = rows.length === verified.length && rows.every((row, i) => {
+          const expectedRow = verified[i];
+          return JSON.stringify(row._id) === JSON.stringify(expectedRow._id) && Object.keys(row).every((key) =>
+            JSON.stringify(row[key]) === JSON.stringify(expectedRow[key])
+          ) && (!intent.metric || typeof row[intent.metric] === 'number');
+        });
+        step.detail({ verified: matches, rows: verified.length });
+        if (matches) return null;
+        if (!ctx.config.allowFallback) throw new Error('QUERY_MISMATCH: The model query disagreed with verified database results.');
+        step.setSource('fallback');
+        return expected;
+      });
+      if (reference) {
+        plan = template;
+        safePipeline = template.pipeline;
+        response = reference;
+        rows = reference.rows ?? reference.data ?? [];
+      }
+    }
+    const columns = response.columns || (rows.length > 0 ? Object.keys(rows[0]) : []);
     return {
       success: true,
-      collection,
+      collection: plan.collection,
       pipeline: safePipeline,
-      explanation,
+      explanation: plan.explanation,
       data: {
         columns,
         rows,
-        rowCount: mcpResponse.rowCount ?? rows.length,
-        executionTimeMs: mcpResponse.executionTimeMs ?? 0,
+        rowCount: response.rowCount ?? rows.length,
+        executionTimeMs: response.executionTimeMs ?? 0,
       },
-      repaired: isRepaired,
+      repaired,
     };
+  }
+
+  private toPlan(ctx: RunContext, generated: { collection?: string; pipeline: any[]; explanation: string }, defaultExplanation: string): Plan {
+    return {
+      collection: generated.collection || ctx.dataset.primaryCollection,
+      pipeline: generated.pipeline,
+      explanation: generated.explanation || defaultExplanation,
+    };
+  }
+
+  /**
+   * Used when the model is unavailable. The intent template is preferred (it matches the classified
+   * intent); the keyword plan is the last resort. A template identical to the plan that just failed
+   * is skipped so a repair does not retry the same pipeline.
+   */
+  private fallbackPlan(
+    ctx: RunContext,
+    question: string,
+    step: { setSource: (s: 'fallback') => void },
+    prefix: string,
+    template?: TemplatePlan,
+    failed?: Plan
+  ): Plan {
+    step.setSource('fallback');
+    if (template?.supported && JSON.stringify(template.pipeline) !== JSON.stringify(failed?.pipeline)) {
+      return { collection: template.collection, pipeline: template.pipeline, explanation: `${prefix}${template.explanation}` };
+    }
+    if (!template?.supported) throw new Error('UNSUPPORTED_QUESTION: Try a total, monthly trend, or breakdown using fields from the active dataset.');
+    const fallback = FallbackHandler.getFallbackPlan(question);
+    return {
+      collection: ctx.dataset.primaryCollection,
+      pipeline: fallback.pipeline,
+      explanation: `${prefix}${fallback.explanation}`,
+    };
+  }
+
+  private guard(ctx: RunContext, plan: Plan): Promise<QueryValidationResult> {
+    return ctx.tracer.step({ agent: 'Query Guardian', action: 'Validate pipeline is read-only' }, async (step) => {
+      step.setSource('tool');
+      const validation = QueryGuardian.validate(plan.collection, plan.pipeline);
+      step.detail({ valid: validation.valid, risk: validation.risk, violations: validation.violations });
+      if (!validation.valid) step.fail(validation.violations.join(' | '));
+      return validation;
+    });
+  }
+
+  private repair(ctx: RunContext, question: string, schema: any, failed: Plan, reason: string, systemPrompt: string, guidance: string, template?: TemplatePlan): Promise<Plan> {
+    return ctx.tracer.step({ agent: this.name, action: 'Repair pipeline' }, async (step) => {
+      step.detail({ reason });
+      const generated = await tryLLM(
+        ctx,
+        step,
+        {
+          label: 'query-repair',
+          role: 'query',
+          system: systemPrompt,
+          user: QUERY_AGENT_REPAIR_PROMPT(ctx.dataset, question, schema, failed.pipeline, reason, guidance),
+          schema: QueryPlanSchema,
+          cacheable: false,
+        },
+        'repaired'
+      );
+      if (generated) return this.toPlan(ctx, generated, 'Repaired pipeline after error');
+      return this.fallbackPlan(ctx, question, step, 'Repaired via fallback: ', template, failed);
+    });
   }
 }

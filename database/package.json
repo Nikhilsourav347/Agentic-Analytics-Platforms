@@ -5,7 +5,8 @@
   "main": "config.js",
   "scripts": {
     "seed": "node seed.js",
-    "test": "node testDb.js"
+    "test": "node testDb.js",
+    "seed:hr": "node seedHr.js"
   },
   "dependencies": {
     "@mongodb-js/saslprep": "^1.1.7",

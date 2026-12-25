@@ -7,6 +7,7 @@ export default {
   theme: {
     extend: {
       colors: {
+        blue: { 600: '#5145cf', 700: '#4337ad' },
         dark: {
           bg: '#060911',
           card: '#0d1322',
@@ -14,8 +15,8 @@ export default {
         }
       },
       fontFamily: {
-        sans: ['Inter', 'sans-serif'],
-        mono: ['JetBrains Mono', 'monospace'],
+        sans: ['system-ui', 'Segoe UI', 'sans-serif'],
+        mono: ['Cascadia Mono', 'Consolas', 'monospace'],
       }
     },
   },

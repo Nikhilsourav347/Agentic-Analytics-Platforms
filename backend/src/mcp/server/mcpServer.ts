@@ -1,3 +1,4 @@
+import { listDatasetSummaries } from '../../services/datasets/datasetService.js';
 import { MCPMongoTools } from '../tools/mongoTools.js';
 import { MCPExecuteQueryResponse, MCPGetSchemaResponse, MCPToolDefinition } from '../schemas/mcpSchemas.js';
 
@@ -15,6 +16,7 @@ export class MCPServer {
 
   public getAvailableTools(): MCPToolDefinition[] {
     return [
+      { name: 'list_datasets', description: 'List available analytics datasets and the active dataset.', inputSchema: { type: 'object', properties: {} } },
       {
         name: 'get_schema',
         description: 'Dynamically inspects MongoDB collections, field names, and data types via MCP boundary.',
@@ -39,10 +41,9 @@ export class MCPServer {
   }
 
   public async callTool(toolName: string, args: any = {}): Promise<any> {
-    const startTime = Date.now();
-    console.log(`📡 [MCP Server] Call Tool: "${toolName}"`, args);
 
     switch (toolName) {
+      case 'list_datasets': return listDatasetSummaries();
       case 'get_schema': {
         const schema: MCPGetSchemaResponse = await MCPMongoTools.getSchema();
         return schema;

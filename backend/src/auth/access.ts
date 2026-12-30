@@ -8,7 +8,7 @@ export interface Team { _id: string; name: string }
 const db = () => MongoService.getInstance().getNativeDb();
 const grants = async () => (await db()).collection<DatasetGrant>('dataset_access');
 const teams = async () => (await db()).collection<Team>('auth_teams');
-const scope = new AsyncLocalStorage<{ actor: Actor; dataset: DatasetConfig }>();
+const scope = new AsyncLocalStorage<{ actor: Actor; dataset: DatasetConfig; verify?: () => Promise<void> }>();
 
 export async function listTeams() { return (await teams()).find().sort({ name: 1 }).limit(500).toArray(); }
 export async function hasTeam(id: string) { return !!await (await teams()).findOne({ _id: id }); }
@@ -55,6 +55,10 @@ export function withDatasetAccess<T>(actor: Actor, dataset: DatasetConfig, opera
   return scope.run({ actor, dataset }, () => withDataset(dataset, operation));
 }
 
+export function withResourceAccess<T>(actor: Actor, dataset: DatasetConfig, verify: () => Promise<void>, operation: () => T): T {
+  return scope.run({ actor, dataset, verify }, () => withDataset(dataset, operation));
+}
+
 /** The HTTP and stdio boundaries set scope after authorization. Trusted in-process tooling stays usable. */
 export function matchesDatasetScope(dataset: DatasetConfig): boolean {
   const access = scope.getStore();
@@ -65,6 +69,7 @@ export async function assertDatasetAccess(dataset: DatasetConfig) {
   const access = scope.getStore();
   if (!access) return;
   if (access.dataset !== dataset) throw new RequestError(404, 'Dataset is unavailable to this account.');
+  if (access.verify) return access.verify();
   const fresh = await getActor(access.actor._id);
   if (!fresh || fresh.credentialVersion !== access.actor.credentialVersion) throw new RequestError(401, 'Session is no longer valid.');
   const current = await authorizeDataset(fresh, dataset.id);

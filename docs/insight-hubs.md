@@ -9,8 +9,8 @@ Install Node.js 20.16 or later, MongoDB and Ollama. Run these commands from the 
 ```powershell
 npm.cmd run install:all
 if (!(Test-Path backend/.env)) { Copy-Item backend/.env.example backend/.env }
-.\Initialize-InsightAIAdmin.ps1
-.\Start-InsightAI.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Initialize-InsightAIAdmin.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Start-InsightAI.ps1
 ```
 
 Use `Initialize-InsightAIAdmin.ps1` for a new database. Existing accounts continue to use their current credentials. Open `http://127.0.0.1:3000`. For OAuth, open the exact hostname in `INSIGHTAI_OAUTH_ORIGIN` before signing in. The three model tags remain `insightai-orchestrator:1.5b`, `insightai-query:1.5b` and `insightai-insights:1.5b` on `http://127.0.0.1:11434`. The startup script does not install weights. Use `ollama list` to check installed tags.
@@ -47,15 +47,26 @@ node.exe backend/evals/hubs.cjs
 
 The fixture uses uniquely named synthetic databases for Sales, Finance, People and Operations. It compares each supported total against independently summed source data and verifies membership revocation, private-source visibility and read-only MongoDB access. Provider tests use mocked HTTP responses. Live provider consent and tenant authorization require configured credentials.
 
+The feature checkout passed 145 backend tests, frontend and backend type checks, production builds, and the live access and stdio MCP fixture. The latter also checked the existing dataset, conversation and trace workflows.
+
 The signed-in Chromium fixture passed desktop navigation, a cross-Hub comparison and a 390px viewport check. [Hub catalog](screenshots/v2-insight-hubs.png) · [MongoDB source setup](screenshots/v2-hub-sources.png) · [Multi-Hub results](screenshots/v2-multi-hub.png) · [Mobile Ask](screenshots/v2-mobile-ask.png)
 
-The three live Ollama contract checks passed locally with cache disabled. These single-run timings include local model loading and generation. They do not measure peak GPU memory.
+The three live Ollama contract checks passed locally with cache disabled on an RTX 3050 A Laptop GPU with 4,094 MiB of VRAM. These single-run timings include local model loading and generation. Peak GPU memory was not measured.
 
 | Role | Measured latency |
 | --- | ---: |
 | Orchestrator | 7,503 ms |
 | Query | 8,197 ms |
 | Insights | 8,359 ms |
+
+The end-to-end `--quick --multi-agent` benchmark passed all four questions with all three local models and independently checked expected values.
+
+| Benchmark case | End-to-end latency |
+| --- | ---: |
+| Sales total revenue | 22,664 ms |
+| HR total payroll | 21,673 ms |
+| Operations top receiving warehouse | 21,729 ms |
+| Finance top expense department | 18,403 ms |
 
 Provider synchronization is a bounded recent snapshot, with local reindexing skipped for an unchanged snapshot. Gmail and Outlook index previews. Full email bodies, attachment retrieval and provider delta feeds remain pending. Google Drive synchronizes text files and Google Docs text exports. OneDrive synchronizes metadata and attempts text extraction for supported small files. Live Atlas and cloud OAuth behavior require service credentials for verification.
 

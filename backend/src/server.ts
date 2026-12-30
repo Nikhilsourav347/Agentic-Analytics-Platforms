@@ -35,6 +35,13 @@ async function start() {
     const missing = llm.models?.filter((model) => !model.available).map((model) => model.model);
     if (llm.reachable && missing?.length) console.log(`Missing local models: ${missing.join(', ')}`);
   });
+  server.on('error', (error: NodeJS.ErrnoException) => {
+    const detail = error.code === 'EADDRINUSE'
+      ? `Port ${config.port} is already in use on ${config.bindHost}.`
+      : error.message;
+    console.error(`InsightAI API failed to start: ${detail}`);
+    process.exitCode = 1;
+  });
   const shutdown = async () => {
     server.close();
     await MongoService.getInstance().closeAtlas().catch(() => undefined);

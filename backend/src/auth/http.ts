@@ -35,13 +35,13 @@ export const asyncRoute = (fn: (req: Request, res: Response) => Promise<unknown>
   (req: Request, res: Response, next: NextFunction) => { void fn(req, res).catch(next); };
 
 export const authRouter = Router();
-const login = z.object({ username: z.string().max(40), password: z.string().max(256), role: z.enum(roles).optional() });
+const login = z.object({ username: z.string().trim().min(1).max(40), password: z.string().min(1).max(256), role: z.enum(roles).optional() });
 authRouter.post('/login', rateLimit({ windowMs: 10 * 60_000, limit: 20, skipSuccessfulRequests: true, standardHeaders: true, legacyHeaders: false,
   message: { success: false, error: 'Too many login attempts. Wait before trying again.' } }), asyncRoute(async (req, res) => {
   const input = login.safeParse(req.body);
   if (!input.success) {
     logAuth('auth.login.denied');
-    throw new RequestError(401, 'Invalid sign-in details.');
+    throw new RequestError(400, 'Enter a valid username, password, and account type.');
   }
   const { username, password, role } = input.data;
   const actor = await checkCredentials(username, password);

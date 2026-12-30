@@ -60,9 +60,12 @@ export async function checkCredentials(username: string, password: string): Prom
   const parsedPassword = passwordSchema.safeParse(password);
   if (!parsedName.success || !parsedPassword.success) return undefined;
   const existing = await (await accounts()).findOne({ username: parsedName.data });
-  const [, salt, hash] = existing?.passwordHash.split(':') ?? ['scrypt', '0'.repeat(32), '0'.repeat(128)];
+  const parts = existing?.passwordHash?.split(':');
+  const validFormat = parts?.length === 3 && parts[0] === 'scrypt' && /^[0-9a-f]{32}$/i.test(parts[1]) && /^[0-9a-f]{128}$/i.test(parts[2]);
+  if (existing && !validFormat) console.warn('Account password hash format is invalid.');
+  const [, salt, hash] = validFormat ? parts! : ['scrypt', '0'.repeat(32), '0'.repeat(128)];
   const computed = await derive(password, salt, 64, scryptOptions);
-  if (!timingSafeEqual(computed, Buffer.from(hash, 'hex')) || !existing?.enabled) return undefined;
+  if (!validFormat || !timingSafeEqual(computed, Buffer.from(hash, 'hex')) || !existing?.enabled) return undefined;
   return actorOf(existing);
 }
 

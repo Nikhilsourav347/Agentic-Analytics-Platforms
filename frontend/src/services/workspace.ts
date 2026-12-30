@@ -13,7 +13,14 @@ export interface ImportFile { path: string; file: File }
 interface ImportResult { path: string; dataset?: DatasetSummary; skippedRows?: number; error?: string }
 
 export function message(error: any): string {
-  return error?.response?.data?.error ?? error?.message ?? 'Request could not be completed.';
+  const apiError = error?.response?.data?.error;
+  if (typeof apiError === 'string' && apiError.trim()) return apiError;
+  const status = error?.response?.status;
+  if (status === 429) return 'Too many attempts. Wait before trying again.';
+  if (status === 502 || status === 503 || status === 504 || (status === 500 && !apiError)) {
+    return 'InsightAI backend API is unavailable. Start the backend server and try again.';
+  }
+  return error?.message ?? 'Request could not be completed.';
 }
 
 export const whoAmI = async (): Promise<User> => (await api.get('/api/auth/me')).data.user;

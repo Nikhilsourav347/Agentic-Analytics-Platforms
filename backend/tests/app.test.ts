@@ -41,9 +41,11 @@ describe('API hardening', () => {
     expect((await big.json()).error).toBe('PAYLOAD_TOO_LARGE');
   });
 
-  it('rate limits login attempts', async () => {
+  it('rejects malformed login payloads with 400 and rate limits repeated attempts', async () => {
     const base = await start();
-    for (let i = 0; i < 20; i++) expect((await post(base, '/api/auth/login', '{}')).status).toBe(401);
+    expect((await post(base, '/api/auth/login', '{}')).status).toBe(400);
+    expect((await post(base, '/api/auth/login', JSON.stringify({ username: 'admin', password: 'x', role: 'SUPERADMIN' }))).status).toBe(400);
+    for (let i = 0; i < 18; i++) expect((await post(base, '/api/auth/login', '{}')).status).toBe(400);
     expect((await post(base, '/api/auth/login', '{}')).status).toBe(429);
   });
 

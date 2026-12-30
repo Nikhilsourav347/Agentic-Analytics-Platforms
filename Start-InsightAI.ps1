@@ -2,6 +2,19 @@ param([switch]$SkipOllamaStart)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+
+function Test-MongoPort([string]$MongoHost, [int]$MongoPort, [int]$TimeoutMs = 2000) {
+    $tcp = New-Object System.Net.Sockets.TcpClient
+    try {
+        $probe = $tcp.ConnectAsync($MongoHost, $MongoPort)
+        return $probe.Wait($TimeoutMs) -and $tcp.Connected
+    } catch {
+        return $false
+    } finally {
+        $tcp.Dispose()
+    }
+}
+
 Push-Location -LiteralPath $PSScriptRoot
 try {
     if (!(Test-Path -LiteralPath 'backend/.env')) {
@@ -14,15 +27,32 @@ try {
     $settings = node.exe -e "const cfg={...require('./backend/node_modules/dotenv').parse(require('node:fs').readFileSync('backend/.env')),...process.env}; const db=new URL(cfg.MONGODB_URI||'mongodb://127.0.0.1:27017/insightai'); console.log(JSON.stringify({port:cfg.PORT||5000,provider:cfg.LLM_PROVIDER||'ollama',url:cfg.OLLAMA_BASE_URL||'http://127.0.0.1:11434',host:db.hostname,dbPort:db.port||27017,models:[cfg.ORCHESTRATOR_MODEL||'insightai-orchestrator:1.5b',cfg.QUERY_MODEL||'insightai-query:1.5b',cfg.INSIGHTS_MODEL||'insightai-insights:1.5b']}))" | ConvertFrom-Json
     $env:INSIGHTAI_API_PORT = [string]$settings.port
 
-    $tcp = New-Object System.Net.Sockets.TcpClient
-    try {
-        $probe = $tcp.ConnectAsync($settings.host, [int]$settings.dbPort)
-        if (!$probe.Wait(2000) -or !$tcp.Connected) { throw 'MongoDB unreachable' }
+    $mongoPort = [int]$settings.dbPort
+    $mongoReady = Test-MongoPort $settings.host $mongoPort
+    if (!$mongoReady -and $settings.host -in @('127.0.0.1', 'localhost') -and $mongoPort -eq 27017) {
+        $runtime = Join-Path $PSScriptRoot '.local-test-runtime'
+        $data = Join-Path $runtime 'data'
+        if (Test-Path -LiteralPath (Join-Path $data 'WiredTiger') -PathType Leaf) {
+            $mongod = Get-ChildItem -LiteralPath $runtime -Directory -Filter 'mongodb-win32-*' |
+                Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'bin/mongod.exe' } |
+                Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+            if ($mongod) {
+                $log = Join-Path $runtime 'mongo.log'
+                $mongoArgs = @('--dbpath', ('"' + $data + '"'), '--port', '27017', '--bind_ip', '127.0.0.1',
+                    '--logpath', ('"' + $log + '"'), '--logappend', '--wiredTigerCacheSizeGB', '0.25',
+                    '--setParameter', 'diagnosticDataCollectionEnabled=false')
+                $process = Start-Process -FilePath $mongod -ArgumentList $mongoArgs -WindowStyle Hidden -PassThru
+                for ($attempt = 0; $attempt -lt 20 -and !$mongoReady -and !$process.HasExited; $attempt++) {
+                    Start-Sleep -Milliseconds 350
+                    $mongoReady = Test-MongoPort $settings.host $mongoPort 350
+                }
+            }
+        }
+    }
+    if ($mongoReady) {
         Write-Host "MongoDB port is reachable ($($settings.host):$($settings.dbPort))."
-    } catch {
+    } else {
         Write-Warning 'Start the local MongoDB service or mongod. The dashboard can open while database analytics is unavailable.'
-    } finally {
-        $tcp.Dispose()
     }
 
     if ($settings.provider -eq 'ollama') {

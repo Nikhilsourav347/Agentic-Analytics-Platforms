@@ -15,7 +15,10 @@ import { DashboardItem, DashboardView, toDashboardItem } from './components/Dash
 import { ConversationHistory } from './components/ConversationHistory';
 import { LoginView } from './components/LoginView';
 import { UserManagement } from './components/UserManagement';
-import { ArchitectureView } from './components/ArchitectureView';
+import { InsightHubs } from './components/InsightHubs';
+import { HubAsk } from './components/HubAsk';
+import { ConnectedApps } from './components/ConnectedApps';
+import { WorkspaceArchitecture } from './components/WorkspaceArchitecture';
 import { Conversation, conversations, deleteChat, logout, message, newChat, openChat, renameChat, User, whoAmI } from './services/workspace';
 
 const DASHBOARD_MAX = 12;
@@ -23,7 +26,10 @@ type Theme = 'light' | 'dark';
 
 function Workspace({ user, signOut, theme, toggleTheme }: { user: User; signOut: () => void; theme: Theme; toggleTheme: () => void }) {
   const [mode, setMode] = useState<ExecutionMode>();
-  const [activeTab, setActiveTab] = useState('Ask Agent');
+  const [activeTab, setActiveTab] = useState(() => new URLSearchParams(location.search).get('view') === 'integrations' ? 'Integrations' : 'Home');
+  const [hubId, setHubId] = useState<string>();
+  const [hubQuestion, setHubQuestion] = useState<string>();
+  const [hubMode, setHubMode] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [compact, setCompact] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -55,7 +61,7 @@ function Workspace({ user, signOut, theme, toggleTheme }: { user: User; signOut:
       other.question.trim().toLowerCase() !== item.question.trim().toLowerCase())].slice(0, DASHBOARD_MAX));
   }
 
-  const startNew = () => { setChat(undefined); setTurns([]); setActiveTab('Ask Agent'); setError(''); };
+  const startNew = () => { setChat(undefined); setTurns([]); setHubMode(false); setActiveTab('Ask Agent'); setError(''); };
   const openPrevious = async (id: string) => {
     setError('');
     try {
@@ -78,6 +84,7 @@ function Workspace({ user, signOut, theme, toggleTheme }: { user: User; signOut:
     if (loading) return;
     if (!dataset) { setError('Select an available dataset before asking a question.'); setActiveTab('Data'); return; }
     setError('');
+    setHubMode(false);
     setActiveTab('Ask Agent');
     setLoading(true);
     const runId = newRunId();
@@ -107,21 +114,30 @@ function Workspace({ user, signOut, theme, toggleTheme }: { user: User; signOut:
   }
 
   const pages: Record<string, string> = {
-    'Ask Agent': dataset ? `Analytics for ${dataset.title}` : 'Choose a dataset to start asking questions',
+    'Ask Agent': hubMode ? 'Hub-scoped intelligence' : dataset ? `Analytics for ${dataset.title}` : 'Choose a dataset to start asking questions',
     Dashboard: 'Your analytics results and recent changes',
     Data: 'Database connection, files, and dataset access',
     Accuracy: 'Measurements from the local evaluation suite',
-    Architecture: 'How InsightAI authorizes, queries, and verifies an answer',
     'User Management': 'Local accounts, teams, and dataset assignments',
     Settings: 'Local model and database configuration',
     'Help & Support': 'Supported questions and setup',
   };
 
+  function openHubAsk(id: string, question?: string) {
+    setHubId(id);
+    setHubQuestion(question);
+    setHubMode(true);
+    navigate('Ask Agent');
+  }
+
   function content() {
     switch (activeTab) {
+      case 'Home': return <InsightHubs home openAsk={openHubAsk} openHubs={(id) => { setHubId(id); navigate('Insight Hubs'); }} />;
+      case 'Insight Hubs': return <InsightHubs initialId={hubId} openAsk={openHubAsk} />;
+      case 'Integrations': return <ConnectedApps />;
+      case 'Architecture': return <WorkspaceArchitecture />;
       case 'Settings': return user.role === 'ADMIN' ? <SettingsView /> : null;
       case 'User Management': return user.role === 'ADMIN' ? <UserManagement /> : null;
-      case 'Architecture': return <ArchitectureView />;
       case 'Accuracy': return <AccuracyView />;
       case 'Data': return <DataView user={user} analysisBusy={loading} onActiveChanged={(next) => {
         setDataset(next);
@@ -131,7 +147,12 @@ function Workspace({ user, signOut, theme, toggleTheme }: { user: User; signOut:
       case 'Dashboard': return <DashboardView items={dashboard.filter((item) => item.datasetId === dataset?.id)} onRemove={(id) => setDashboard((prev) => prev.filter((item) => item.id !== id))}
         onClear={() => setDashboard([])} onAsk={handleSearch} onGoToAsk={() => navigate('Ask Agent')} />;
       case 'Help & Support': return <HelpGuideView setActiveTab={navigate} onAskQuestion={handleSearch} />;
-      default: return <div className="mx-auto max-w-[1320px] xl:flex xl:items-start xl:gap-5">
+      default: return <div className="mx-auto max-w-[1320px]">
+        <div className="mb-4 flex flex-wrap gap-2" aria-label="Ask Agent scope">
+          <button className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm aria-pressed:border-blue-600 aria-pressed:text-blue-700" aria-pressed={!hubMode} onClick={() => setHubMode(false)}>Dataset analytics</button>
+          <button className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm aria-pressed:border-blue-600 aria-pressed:text-blue-700" aria-pressed={hubMode} disabled={loading} onClick={() => { setHubId(undefined); setHubQuestion(undefined); setHubMode(true); }}>Insight Hubs</button>
+        </div>
+        {hubMode ? <HubAsk key={hubId ?? 'all'} initialId={hubId} initialQuestion={hubQuestion} /> : <div className="xl:flex xl:items-start xl:gap-5">
         <ConversationHistory items={history} current={chat?.id} busy={loading} onNew={startNew} onOpen={openPrevious}
           onRename={(id, title) => void modifyHistory(() => renameChat(id, title))}
           onDelete={(id) => void modifyHistory(async () => { await deleteChat(id); if (chat?.id === id) startNew(); })} />
@@ -140,6 +161,7 @@ function Workspace({ user, signOut, theme, toggleTheme }: { user: User; signOut:
             trace={trace} onNewConversation={startNew} onOpenDashboard={() => navigate('Dashboard')}
             dataset={dataset} onOpenData={() => navigate('Data')} mode={mode} onModeChange={setMode} />
         </div>
+        </div>}
       </div>;
     }
   }

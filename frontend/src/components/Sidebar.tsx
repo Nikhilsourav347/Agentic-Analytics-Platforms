@@ -1,10 +1,11 @@
 import React from 'react';
-import { Activity, Database, GitFork, HelpCircle, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Settings, ShieldCheck, Sparkles, Users, X } from 'lucide-react';
+import { Activity, Database, HelpCircle, Home, Layers3, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Plug, Settings, ShieldCheck, Sparkles, Users, Workflow, X } from 'lucide-react';
 import type { Role } from '../services/workspace';
 
 const navigation = [
-  { title: 'Ask Agent', icon: Sparkles }, { title: 'Dashboard', icon: LayoutDashboard },
-  { title: 'Data', icon: Database }, { title: 'Accuracy', icon: ShieldCheck }, { title: 'Architecture', icon: GitFork },
+  { title: 'Home', icon: Home }, { title: 'Ask Agent', icon: Sparkles }, { title: 'Insight Hubs', icon: Layers3 },
+  { title: 'Dashboard', icon: LayoutDashboard }, { title: 'Integrations', icon: Plug }, { title: 'Architecture', icon: Workflow },
+  { title: 'Data', icon: Database }, { title: 'Accuracy', icon: ShieldCheck },
   { title: 'User Management', icon: Users, admin: true }, { title: 'Settings', icon: Settings, admin: true },
   { title: 'Help & Support', icon: HelpCircle },
 ];

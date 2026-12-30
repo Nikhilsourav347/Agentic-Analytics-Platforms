@@ -11,13 +11,21 @@ InsightAI turns plain-English questions into MongoDB-backed charts, KPIs, foreca
 
 ## Interface
 
+### Insight Hubs development
+
+| Insight Hubs | Multi-Hub Ask |
+| --- | --- |
+| ![Synthetic Sales, Finance, People and Operations Hubs](docs/screenshots/v2-insight-hubs.png) | ![Scoped Finance and Sales results with separate evidence](docs/screenshots/v2-multi-hub.png) |
+
+The Hub workspace adds role-aware management, private source synchronization, read-only MongoDB connections, file and folder uploads, local knowledge retrieval, source citations and personal analytical history. [Hub setup, OAuth, and rollback](docs/insight-hubs.md)
+
 | | |
 |---|---|
-| **Local sign-in** ![InsightAI sign-in](docs/screenshots/login.png) | **Ask Agent** ![Ask Agent with dataset prompts](docs/screenshots/ask-agent.png) |
-| **Analytics dashboard** ![Revenue dashboard with KPIs and trend chart](docs/screenshots/dashboard.png) | **Conversation history** ![A saved Sales conversation with history search](docs/screenshots/conversation-history.png) |
+| **Role-based sign-in** ![InsightAI sign-in with Admin, Team Leader, and Worker options](docs/screenshots/login.png) | **Ask Agent** ![Ask Agent with dataset prompts](docs/screenshots/ask-agent.png) |
+| **Analytics dashboard** ![Dark-mode revenue dashboard with KPIs, a trend chart, and What changed cards](docs/screenshots/dashboard.png) | **Conversation history** ![A saved Sales conversation with history search](docs/screenshots/conversation-history.png) |
 | **Files and folders** ![Dataset management with local file and folder import](docs/screenshots/dataset-management.png) | **User Management** ![Admin user and team management](docs/screenshots/user-management.png) |
 
-Screenshots show the running application with synthetic data and demonstration accounts. The [Architecture page](docs/screenshots/architecture.png) explains each step and labels its examples.
+Screenshots show the running application with synthetic data and demonstration accounts.
 
 ## What you can do
 
@@ -25,6 +33,19 @@ Screenshots show the running application with synthetic data and demonstration a
 - Resume, search, rename, or delete your conversations. History and dashboard results stay in local MongoDB.
 - Import CSV, JSON, or XLSX files individually, in batches, or by folder. Preview rows and inferred fields before selecting a dataset.
 - Assign datasets to teams and workers. Disable accounts, reset passwords, inspect audit events, test local database connections, or tune inference settings from the admin workspace.
+- Create Insight Hubs, link approved dataset and MongoDB sources, and select multiple Hubs in Ask Agent. The planner decomposes supported comparison questions into dataset-specific tasks and preserves source boundaries in its results.
+
+## Version history
+
+The verified legacy baseline is `ddf25e4`, available on `legacy/insightai-v1` and at `v1.0-stable`. Hub development is on `feature/insightai-v2`. Create separate worktrees to keep your current changes.
+
+```powershell
+git fetch origin --tags
+git worktree add --detach ..\InsightAI-v1 v1.0-stable
+git worktree add -b local/insightai-v2 ..\InsightAI-v2 origin/feature/insightai-v2
+```
+
+Version 2 adds Hub and provider collections. Back up MongoDB and save the configuration and encryption key separately. The recovery instructions restore a backup to a separate database before running v1. [Database compatibility and rollback](docs/insight-hubs.md#version-history-and-recovery)
 
 ## System architecture
 
@@ -87,7 +108,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Initialize-InsightAIAd
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Start-InsightAI.ps1
 ```
 
-The setup script prompts for an initial administrator and a password of at least 12 characters. It sends the password to the local bootstrap process through standard input. Open **http://127.0.0.1:3000**, sign in, and load the samples from **Data**. Under **User Management**, create teams, assign datasets, and add users.
+The setup script prompts for an initial administrator and a password of at least 12 characters. It sends the password to the local bootstrap process through standard input.
+
+### Sign in
+
+Open [InsightAI](http://127.0.0.1:3000) and select **Admin**, **Team Leader**, or **Worker** using **Account type**. Enter the username and password for that role. The server verifies that the selected role matches the account.
+
+For a first run, select **Admin** and use the credentials from the setup script. Load the samples from **Data**, then open **User Management** to create team leader and worker accounts and assign their datasets. Demo credentials are configured locally.
 
 The backend defaults to `mongodb://127.0.0.1:27017/insightai` and Ollama at `http://127.0.0.1:11434`. Use `backend/.env` for the active MongoDB URI and the model endpoints and tags. Admins can probe a local MongoDB connection in the app. Active database changes require updating the environment and restarting. The startup script can launch Ollama with cloud features disabled. When starting Ollama separately, set `OLLAMA_NO_CLOUD=1` before launch. [Ollama local settings](https://docs.ollama.com/faq)
 
@@ -107,7 +134,7 @@ npm.cmd run eval
 npm.cmd run eval -- --multi-agent
 ```
 
-The authenticated upgrade passed 120 automated tests and both production builds. Local integration checks covered login/logout for all three roles, team and dataset isolation, persisted conversations, CSV/JSON/XLSX folder imports, protected SSE and MCP calls, and a verified Sales answer using all three Ollama roles. Chromium checks covered desktop and 390 px mobile views, the architecture interaction, and Worker navigation and upload restrictions.
+The authenticated upgrade passed 120 automated tests and both production builds. Local integration checks covered login/logout for all three roles, team and dataset isolation, persisted conversations, CSV/JSON/XLSX folder imports, protected SSE and MCP calls, and a verified Sales answer using all three Ollama roles. Chromium checks covered desktop and 390 px mobile views and Worker navigation and upload restrictions.
 
 The existing December 25, 2026 benchmark compared answers with independently computed values from 16 synthetic questions. These are recorded results from the previous inference baseline, before this account-management upgrade.
 

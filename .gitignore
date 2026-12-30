@@ -52,6 +52,9 @@ model-weights/
 models/
 private-data/
 uploads/
+vector-index/
+oauth-tokens*.json
+database-backups/
 *.csv
 *.xlsx
 !sample-datasets/*.csv

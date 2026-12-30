@@ -136,3 +136,71 @@ export async function discoverSource(raw: string, database: string, selected?: s
     return { available, configs };
   });
 }
+
+/** Discovers accessible databases and collections from a single mongodb:// or mongodb+srv:// URI. */
+export async function discoverUriTree(raw: string, fallbackDb?: string) {
+  let uri: URL;
+  try { uri = new URL(raw); } catch { throw safeError(); }
+  const pathDb = decodeURIComponent(uri.pathname.replace(/^\/+/, '')).trim();
+  const initialDb = (fallbackDb?.trim() || pathDb || 'admin');
+  if (!/^[\w-]{1,63}$/.test(initialDb)) throw safeError();
+
+  // Check endpoint allowlist, SSRF rules, TLS, and offline constraints using the target DB (or dummy non-system label when URI omits path).
+  const checkDb = ['admin', 'local', 'config'].includes(initialDb) ? '__discover__' : initialDb;
+  const { atlas, srv, host, port, tls } = approvedEndpoint(raw, checkDb);
+  let client: InstanceType<typeof mongoose.mongo.MongoClient> | undefined;
+  try {
+    const target = srv ? (await dns.resolveSrv(`_mongodb._tcp.${host}`)).slice(0, 10)
+      .find(({ name, port: targetPort }) => name.endsWith('.mongodb.net') && targetPort === 27017) : undefined;
+    if (srv && !target) throw safeError();
+    const targetHost = target?.name ?? host;
+    const address = atlas ? (await dns.resolve4(targetHost)).filter((ip) => !special.check(ip))[0] : targetHost;
+    if (!address) throw safeError();
+    const authSource = uri.searchParams.get('authSource') ?? (atlas ? 'admin' : pathDb || 'admin');
+    const connection = `mongodb://${uri.username}:${uri.password}@${targetHost}:${target?.port ?? port}/${pathDb || 'admin'}?authSource=${authSource}`;
+    client = new mongoose.mongo.MongoClient(connection, {
+      tls, directConnection: true, readPreference: 'secondaryPreferred', minPoolSize: 0, maxPoolSize: 2,
+      serverSelectionTimeoutMS: 3500, socketTimeoutMS: 5000, connectTimeoutMS: 2500, retryReads: false,
+      ...(atlas ? {
+        autoSelectFamily: false,
+        lookup: (_hostname: string, _options: unknown, callback: (err: null, address: string, family: number) => void) => callback(null, address, 4),
+      } : {}),
+    });
+
+    const systemDbs = new Set(['admin', 'local', 'config', getConfig().dbName]);
+    let dbNames: string[] = [];
+    let listDenied = false;
+    try {
+      const listed = await client.db('admin').admin().listDatabases({ nameOnly: true });
+      dbNames = listed.databases.map((d) => d.name).filter((n) => !systemDbs.has(n) && /^[\w-]{1,63}$/.test(n)).slice(0, 20);
+    } catch {
+      listDenied = true;
+      if (fallbackDb && !systemDbs.has(fallbackDb)) dbNames = [fallbackDb];
+      else if (pathDb && !systemDbs.has(pathDb)) dbNames = [pathDb];
+    }
+
+    const databases: Array<{ name: string; collections: Array<{ name: string }> }> = [];
+    for (const dbName of dbNames) {
+      const db = client.db(dbName);
+      const colls: Array<{ name: string }> = [];
+      try {
+        const cursor = db.listCollections({ type: 'collection' }, { nameOnly: true, authorizedCollections: true, timeoutMS: 3000 });
+        try {
+          for await (const { name } of cursor) {
+            if (collectionName.safeParse(name).success) colls.push({ name });
+            if (colls.length >= 50) break;
+          }
+        } finally { await cursor.close(); }
+      } catch {
+        continue;
+      }
+      databases.push({ name: dbName, collections: colls.sort((a, b) => a.name.localeCompare(b.name)) });
+    }
+    return { databases, listDenied, suggestedDatabase: pathDb && !systemDbs.has(pathDb) ? pathDb : undefined };
+  } catch (error) {
+    if (error instanceof RequestError) throw error;
+    throw safeError();
+  } finally {
+    await client?.close().catch(() => undefined);
+  }
+}

@@ -11,10 +11,21 @@ export const idSchema = z.string().regex(/^[a-z0-9_-]{1,64}$/);
 export const firstAdmin = 'first-admin';
 const db = () => MongoService.getInstance().getNativeDb();
 
+export interface UserPreferences {
+  theme?: 'light' | 'dark' | 'system';
+  currency?: string;
+  locale?: string;
+  timezone?: string;
+  notificationsEnabled?: boolean;
+  emailAlerts?: boolean;
+}
+
 export interface Account {
   _id: string;
   username: string;
   name: string;
+  email?: string;
+  avatarUrl?: string;
   role: Role;
   enabled: boolean;
   teamId: string | null;
@@ -22,6 +33,9 @@ export interface Account {
   activeDatasetId?: string;
   credentialVersion: number;
   passwordHash: string;
+  createdAt?: Date;
+  lastLoginAt?: Date;
+  preferences?: UserPreferences;
 }
 
 export type Actor = Omit<Account, 'passwordHash'>;
@@ -103,7 +117,7 @@ export async function createAccount(input: z.output<typeof accountSchema>, passw
   await prepareAuth();
   const users = await accounts();
   if (bootstrap && await users.countDocuments({}, { limit: 1 })) throw new RequestError(409, 'An administrator has already been configured.');
-  const entry: Account = { ...input, _id: bootstrap ? firstAdmin : randomUUID(), passwordHash: await hashPassword(password), credentialVersion: 0 };
+  const entry: Account = { ...input, _id: bootstrap ? firstAdmin : randomUUID(), passwordHash: await hashPassword(password), credentialVersion: 0, createdAt: new Date() };
   try { await users.insertOne(entry); }
   catch (error) {
     if ((error as { code?: number }).code === 11000) throw new RequestError(409, 'Username or initial administrator already exists.');

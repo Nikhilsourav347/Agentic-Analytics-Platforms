@@ -1,71 +1,62 @@
-# InsightAI Progress Log
+# InsightAI 2.0 Progress Log
 
-## Authentication HTTP 500 Fix (2026-12-30)
+## Checkpoint 2 — InsightAI 2.0 Enterprise Upgrade (2026-12-30)
 
-### Root Cause
-1. **Primary cause of login HTTP 500:** The backend Express API was not listening on `127.0.0.1:5000` (`ECONNREFUSED`), while the Vite dev server (`127.0.0.1:3000`, PID `12312`), MongoDB (`127.0.0.1:27017`, PID `22588`), and Ollama (`127.0.0.1:11434`, PID `27088`) were all running. The watcher process `tsx watch src/server.ts` (PID `8812`) had no active child `node` process.
-2. When `POST http://127.0.0.1:3000/api/auth/login` was sent through Vite, Vite's default `/api` proxy failed with `ECONNREFUSED` and returned HTTP `500` (`text/plain`, empty body `""`).
-3. `frontend/src/services/workspace.ts` fell back to Axios's `error.message` (`"Request failed with status code 500"`) whenever `error.response.data.error` was missing.
-4. **Account verification:** The `insightai-local-admin` account already exists in `insightai.auth_users` with `role: "ADMIN"`, `enabled: true`, and a valid `scrypt` password hash format (`scrypt:<32-hex-salt>:<128-hex-hash>`). No database migration or account reset was needed.
+Built directly on `feature/insightai-v2` after the verified authentication fix (`8c418e5`). Legacy v1 remains untouched on `legacy/insightai-v1` and tag `v1.0-stable` (`ddf25e4`).
 
-### Secondary Hardening Fixed
-- `backend/src/auth/http.ts`: Tightened the `/api/auth/login` Zod schema (`username` trimmed min 1, `password` min 1, optional `role` enum) and returned HTTP `400` instead of `401` for malformed payloads. Kept `401` for invalid credentials or role mismatch (role continues to be verified strictly against the database record `actor.role`), `429` for rate limiting (`skipSuccessfulRequests: true`), and `503` for MongoDB unavailability.
-- `backend/src/auth/accounts.ts`: Guarded `passwordHash` format parsing in `checkCredentials` so a corrupted hash in MongoDB cannot throw a `RangeError` (HTTP `500`) in `timingSafeEqual`; it logs a safe warning without secrets and returns `undefined` (HTTP `401`).
-- `backend/src/server.ts`: Added a `server.on('error', ...)` handler so listen failures (e.g. `EADDRINUSE`) log a clear diagnostic message and set `process.exitCode = 1`.
-- `frontend/vite.config.ts`: Added a `/api` proxy `error` handler that returns HTTP `503` JSON (`{ success: false, error: ... }`) when the backend is unreachable instead of an empty `500 text/plain`.
-- `frontend/src/services/workspace.ts`: Updated `message(error)` to surface safe, actionable messages for `429`, `502`/`503`/`504`, and empty-body `500` proxy failures instead of Axios's raw status error text.
-- `backend/tests/app.test.ts`: Updated login hardening test to assert `400` on malformed payloads (`{}` and invalid role enum) and `429` on repeated failed attempts.
+### Implemented Features
+- **Phase 2 — Hierarchical RBAC, Profile & Notifications:**
+  - Extended `Account` with optional `email`, `avatarUrl`, `createdAt`, `lastLoginAt`, `preferences` (`backend/src/auth/accounts.ts`, `backend/src/auth/http.ts`).
+  - Added Team Leader scoped routes (`backend/src/routes/teamRoutes.ts`): list own team, create/manage Workers **only** inside own team and own team's datasets, view team activity; strictly denies Admin/Team Leader creation, role changes, and cross-team access.
+  - Added profile, password-change (invalidates active sessions via `credentialVersion`), team roster, cache clear, and notifications API (`backend/src/routes/profileRoutes.ts`, `backend/src/services/notifications/notificationService.ts`).
+- **Phase 3 — Final Navigation, Profile Dropdown & Settings:**
+  - Exact sidebar navigation (`frontend/src/components/Sidebar.tsx`): **Home**, **Ask Agent**, **Insight Hubs**, **Integrations**, expandable **More** (**Flows**, **Research**, **Schedules**), **AI Models**, **Administration** (Admin + Team Leader only), **Settings**.
+  - Top-right notifications bell popover and profile avatar dropdown (`frontend/src/components/Header.tsx`).
+  - Profile, Team & Security pages (`frontend/src/components/ProfileView.tsx`).
+  - Settings page with Light/Dark/System theme, currency/locale/timezone, privacy/cache, Admin-only system settings, **About InsightAI** with interactive architecture diagram (`WorkspaceArchitecture`), and Help & Troubleshooting (`frontend/src/components/SettingsView.tsx`).
+  - Role-aware Administration view (`frontend/src/components/AdminView.tsx`): full org panel for `ADMIN`, scoped team Worker panel for `TEAM_LEADER`.
+- **Phase 4 — Insight Hubs Single MongoDB URI Discovery Tree:**
+  - Added `discoverUriTree` (`backend/src/services/hubs/connections.ts`) and `POST /api/hubs/:id/mongo/discover` (`backend/src/routes/hubRoutes.ts`) accepting a single `mongodb://` or `mongodb+srv://` URI, preserving SSRF protection, TLS, endpoint allowlist, read-only enforcement, and AES-256-GCM encryption.
+  - Upgraded Hub MongoDB UI (`frontend/src/components/InsightHubs.tsx`) with expandable folder-like database/collection tree and fallback database input when `listDatabases` is denied.
+- **Phase 5 — Ask Agent Plus-Menu & Clean Hub Selection:**
+  - Unified Ask Agent (`frontend/src/components/AskAgentView.tsx`) with a `+` menu beside the chat input offering: **Add photos** (honest local OCR text-extraction notice), **Add files** (CSV/XLSX/JSON/PDF/DOCX/TXT), and **Connect Hubs** (tick-mark selection panel with single/multi-select, Select all, Clear all).
+  - Enforces the UI requirement: **no** individual selected Hub names, cards, or chips appear inside the chat input or conversation messages — only tick marks in the menu and a compact `"N Hubs selected"` counter.
+  - Added Pin to Home, Save as Flow, Create Schedule, and Export Report actions on answers.
+- **Phase 6 — Integrations & Local RAG:**
+  - Existing OAuth 2.0 connectors (Gmail, Outlook, Google Drive, OneDrive, Google Calendar) and local feature-hashing vector RAG preserved. Live cloud sync remains gated on provider credentials.
+- **Phase 7 — Reusable Insight Flows:**
+  - Declarative JSON validated Flows (`backend/src/services/flows/flowEngine.ts`, `backend/src/routes/flowRoutes.ts`, `frontend/src/components/FlowsView.tsx`) with allowlisted operations, NL draft generator, dynamic parameters, step builder, edit/duplicate/delete/share, version history, execution history, and automatic report generation.
+- **Phase 8 — Ask Schedule Agent & Persistent Scheduler:**
+  - Durable MongoDB scheduler (`backend/src/services/scheduler/scheduler.ts`, `backend/src/routes/scheduleRoutes.ts`, `frontend/src/components/SchedulesView.tsx`) with NL parsing, editable Flow draft, test preview, explicit confirmation gate, timezone-aware relative periods (`today`, `yesterday`, `previous_week`, `previous_month`, `current_month`, `last_30_days`, `custom`), job locking, idempotency, bounded retries, missed-run recovery policy, pause/resume/Run Now, owner permission revalidation on every execution, notifications, and offline host notice. Daemon starts automatically in `backend/src/server.ts`.
+- **Phase 9 — Personalized Home Dashboard & Reports:**
+  - Reports & pinned widgets API (`backend/src/services/reports/reportService.ts`, `backend/src/routes/reportRoutes.ts`) with Markdown, CSV, and JSON downloads.
+  - Personalized Home dashboard (`frontend/src/components/HomeView.tsx`) showing real authorized KPIs/pinned charts (zero hardcoded sales numbers), Hubs, recent & scheduled reports (open/download/delete), recent conversations, upcoming schedules, saved Flows, notifications, and connection alerts.
+- **Phase 10 — AI Models Monitoring & Real Telemetry:**
+  - Real MongoDB-persisted inference telemetry (`backend/src/services/llm/telemetry.ts`) hooked into `OllamaProvider` (no prompts logged, no fabricated values), `backend/src/routes/modelsRoutes.ts`, and `frontend/src/components/ModelsView.tsx` with Recharts usage charts (`24h`/`7d`/`30d`), host RAM/CPU metrics, and optional `nvidia-smi` GPU/VRAM readings.
+- **Phase 11 — Optional Insight Research:**
+  - Plan-first Research service & UI (`backend/src/services/research/researchService.ts`, `backend/src/routes/researchRoutes.ts`, `frontend/src/components/ResearchView.tsx`) searching authorized internal Hubs and transparently reporting when public web search is unconfigured (`INSIGHTAI_WEB_SEARCH_URL` / `INSIGHTAI_WEB_SEARCH_KEY`).
 
-### Modified Files
-- `backend/src/auth/http.ts`
-- `backend/src/auth/accounts.ts`
-- `backend/src/server.ts`
-- `frontend/vite.config.ts`
-- `frontend/src/services/workspace.ts`
-- `backend/tests/app.test.ts`
-- `PROGRESS.md` (added)
+### Verification Results (Actual Executed)
+- `npm.cmd run typecheck` (backend + frontend): **PASS** (`0`).
+- `npm.cmd run build` (backend + frontend): **PASS** (`0`, Vite built `dist/assets/index-DU47kdQ_.js`).
+- `backend/tests/platformV2.test.ts`: **6/6 PASS** (unauthenticated 401 on all v2 routes, Flow RBAC boundaries, timezone-aware relative periods, recurrence & `endDate`, Markdown/CSV report rendering, honest web-search status).
+- `backend/tests/app.test.ts`: **5/5 PASS**.
+- `backend/tests/hubFeatures.test.ts`: **9/9 PASS** standalone (note: Tinypool PDF worker exit intermittently triggers 1 unhandled error when run in parallel with other test files).
+- `node.exe evals/v2.cjs` (isolated disposable DB, dropped cleanly): **PASS** (`V2_EXIT=0`):
+  - TEST F (hierarchical RBAC, Team Leader scoping, Worker isolation)
+  - TEST A/B (Hub scoping & verified Sales revenue `128115269`)
+  - TEST D (Flow NL draft, save, private ownership, run & Markdown export)
+  - TEST E (Ask Schedule Agent, confirmation gate, Run Now, notifications & Home reports)
+  - TEST H/I (Models status, host hardware telemetry, pinned widgets & honest Research)
+- `node.exe evals/access.cjs` (isolated disposable DB, dropped cleanly): **PASS** (`ACCESS_EXIT=0`) — full login/logout, role rejection, SSE trace, imports, MCP isolation, revocation, and account disablement.
+- Ollama check: Currently offline during the post-restart check (`OLLAMA_ERR: fetch failed`); start Ollama before running live 3-model inference. No models were modified or deleted.
 
-### Verification Results
-- `npm.cmd run typecheck` (backend + frontend): **PASS** (exit 0).
-- `npm.cmd run build` (backend + frontend): **PASS** (exit 0).
-- Live `tsx watch` backend reload check: Ports `3000`, `5000`, `27017`, `11434` all **OPEN**.
-- Live HTTP checks via Vite proxy (`http://127.0.0.1:3000`):
-  - `POST /api/auth/login` with `{}` -> `400` JSON (`Enter a valid username, password, and account type.`).
-  - `POST /api/auth/login` with invalid `role: "SUPERADMIN"` -> `400` JSON.
-  - `POST /api/auth/login` with dummy wrong password for `insightai-local-admin` -> `401` JSON (`Invalid username or password for the selected role.`).
-  - `GET /api/auth/me` (unauthenticated) -> `401` JSON.
-  - `GET /api/health` (unauthenticated) -> `401` JSON.
-- Ollama check (`GET http://127.0.0.1:11434/api/tags`): **PASS** (`200`). All three custom models present and untouched: `insightai-orchestrator:1.5b`, `insightai-query:1.5b`, `insightai-insights:1.5b`.
-- `npm.cmd --prefix backend test -- --run tests/app.test.ts`: **PASS** (5/5).
-- `npm.cmd --prefix backend test -- --run tests/hubFeatures.test.ts`: **PASS** (9/9).
-- Full `npm.cmd --prefix backend test`: **139 passed, 2 skipped** across 18 passed test files; 1 unhandled Tinypool worker exit error occurred during parallel run (`tests/hubFeatures.test.ts` passed 9/9 standalone).
-- `node.exe evals/access.cjs` (from `backend/`, isolated disposable `insightai_rbac_*` DB, dropped automatically): **PASS** — Admin/Team Leader/Worker login, invalid password rejection, Worker-as-Admin rejection, `HttpOnly`/`SameSite=Strict` cookies, logout & session invalidation, account disablement, team isolation, CSV/JSON/XLSX folder imports/deletion, SSE live trace, persisted conversation history, and stdio MCP scoping all passed.
-- **Not executed (requires user's private password):** Live login as `insightai-local-admin` with the real password in the browser UI.
+### Remaining / Blocked / Optional Items
+- Live OAuth 2.0 sync (Gmail, Drive, Outlook, OneDrive, Calendar) requires real Google/Microsoft client IDs/secrets, `INSIGHTAI_OAUTH_ORIGIN`, `INSIGHTAI_SECRET_KEY`, and `OFFLINE_MODE=false`.
+- Public web search in Insight Research requires `INSIGHTAI_WEB_SEARCH_URL` and `INSIGHTAI_WEB_SEARCH_KEY`.
+- Full client-side image OCR binary (e.g., Tesseract) is not bundled; photo uploads honestly report text-only model limitations.
+- Fresh screenshots of the new v2 views (`Home`, `Ask Agent` plus menu, `Flows`, `Schedules`, `AI Models`, `Settings`) were not captured in this automated run.
+- Live browser login test with `insightai-local-admin`'s real password awaits user sign-in.
 
-## Git Repository State
-- Workspace root (`AgenticAnalyticsPlatform-main`) is **not** a `.git` repository (appears to be extracted from a ZIP).
-- The actual Git clone used by Codex exists at `.local-test-runtime/publish`, pointing to `https://github.com/Nikhilsourav347/Agentic-Analytics-Platforms.git`.
-- Branches present in `.local-test-runtime/publish`:
-  - `feature/insightai-v2` (current, previously at `9c87e64`)
-  - `legacy/insightai-v1` (preserved)
-  - `main`
-- Tag present: `v1.0-stable` (preserved at `ddf25e4`).
-- The auth fix and `PROGRESS.md` are committed locally on `feature/insightai-v2` only (not pushed to GitHub).
-
-## InsightAI 2.0 Implementation Status (Observed)
-### Implemented in Codebase
-- Insight Hubs workspace, CRUD, membership, archiving, revision conflict checks (`backend/src/services/hubs/hubStore.ts`, `backend/src/routes/hubRoutes.ts`, `frontend/src/components/InsightHubs.tsx`).
-- Dynamic MongoDB connections with AES-256-GCM credential encryption, endpoint allowlist, SSRF IP blocking, and read-only role checks (`backend/src/services/hubs/connections.ts`).
-- File & folder uploads (CSV, JSON, XLSX analytics; PDF, DOCX, UTF-8 TXT text extraction) with bounded limits (`backend/src/services/hubs/knowledge.ts`, `backend/src/routes/hubRoutes.ts`).
-- Local retrieval / RAG using bounded chunks with quantized feature-hashing vectors and term-overlap scoring (`backend/src/services/hubs/knowledge.ts`, `backend/src/mcp/tools/hubKnowledgeTools.ts`).
-- Multi-Hub Ask, query planning, and cross-source data fusion (`backend/src/services/hubs/hubAnalytics.ts`, `backend/src/services/hubs/dataFusion.ts`, `backend/src/services/hubs/hubHistory.ts`, `frontend/src/components/HubAsk.tsx`).
-- OAuth adapter scaffolding for Gmail, Outlook, Google Drive, OneDrive, and Google Calendar with private per-user source isolation (`backend/src/services/hubs/providers.ts`, `backend/src/routes/integrationRoutes.ts`, `frontend/src/components/ConnectedApps.tsx`).
-- Role-based auth (`ADMIN`, `TEAM_LEADER`, `WORKER`), Hub/source permissions, audit logging, and interactive architecture view (`frontend/src/components/WorkspaceArchitecture.tsx`).
-
-### Incomplete / Pending / Unverified
-- Full email bodies, attachment retrieval, and provider delta sync for Gmail/Outlook (currently bounded preview snapshots per `docs/insight-hubs.md`).
-- Full Google Drive/OneDrive file sync beyond supported text/doc exports and small files.
-- Learned semantic embeddings and generative document synthesis (currently feature-hashing vectors + citation-backed excerpts).
-- Live end-to-end verification of Google/Microsoft OAuth and cloud MongoDB Atlas requires real credentials and `OFFLINE_MODE=false` + `INSIGHTAI_SECRET_KEY` + `HUB_MONGO_ENDPOINTS` in `backend/.env` (note: `INSIGHTAI_SECRET_KEY`, `HUB_MONGO_ENDPOINTS`, Google/Microsoft OAuth vars are currently unset in `backend/.env`).
-- Live browser login verification with `insightai-local-admin`'s real password.
-- Workspace-level `IMPLEMENTATION_PLAN.md` does not exist.
+## Auth HTTP 500 Fix Checkpoint (Earlier — `8c418e5`)
+- Root cause: `tsx watch` child process was not listening on port `5000` (`ECONNREFUSED`), causing Vite's default `/api` proxy to return an empty HTTP `500`. Fixed in `backend/src/auth/http.ts`, `backend/src/auth/accounts.ts`, `backend/src/server.ts`, `frontend/vite.config.ts`, `frontend/src/services/workspace.ts`, and `backend/tests/app.test.ts`.

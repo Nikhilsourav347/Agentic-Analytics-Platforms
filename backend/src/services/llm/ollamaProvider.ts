@@ -1,5 +1,6 @@
 import { LLMConfig, LLMRole } from '../../config/env.js';
 import { ChatRequest, ChatResponse, LLMError, LLMProvider } from './provider.js';
+import { recordModelTelemetry } from './telemetry.js';
 
 type ModelTag = { name?: string; model?: string; size?: number; size_vram?: number; context_length?: number;
   remote_model?: string; remote_host?: string; details?: { format?: string; quantization_level?: string } };
@@ -126,9 +127,14 @@ export class OllamaProvider implements LLMProvider {
       ...usage, cpuFallback,
     });
     if (reply.done_reason === 'length' || usage.promptTokens + usage.completionTokens >= context) {
+      void recordModelTelemetry({ role, model, success: false, fallback: false, latencyMs, ...usage, cpuFallback });
       throw new LLMError('context', `The ${role} reply reached its context or output limit. Shorten the question or increase the agent context.`);
     }
-    if (typeof reply.message?.content !== 'string') throw new LLMError('parse', 'Ollama returned no message content.');
+    if (typeof reply.message?.content !== 'string') {
+      void recordModelTelemetry({ role, model, success: false, fallback: false, latencyMs, ...usage, cpuFallback });
+      throw new LLMError('parse', 'Ollama returned no message content.');
+    }
+    void recordModelTelemetry({ role, model, success: true, fallback: false, latencyMs, ...usage, cpuFallback });
     return { content: reply.message.content, usage, model, latencyMs, retries: cpuFallback ? 1 : 0 };
   }
 

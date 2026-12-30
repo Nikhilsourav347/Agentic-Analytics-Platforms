@@ -14,6 +14,13 @@ import { conversationRouter } from './routes/conversationRoutes.js';
 import { adminRouter } from './routes/adminRoutes.js';
 import { hubRouter } from './routes/hubRoutes.js';
 import { integrationCallbackRouter, integrationRouter } from './routes/integrationRoutes.js';
+import { profileRouter } from './routes/profileRoutes.js';
+import { teamRouter } from './routes/teamRoutes.js';
+import { flowRouter } from './routes/flowRoutes.js';
+import { scheduleRouter } from './routes/scheduleRoutes.js';
+import { reportRouter } from './routes/reportRoutes.js';
+import { modelsRouter } from './routes/modelsRoutes.js';
+import { researchRouter } from './routes/researchRoutes.js';
 import { auditHub, hubDb } from './services/hubs/hubStore.js';
 import { getLLMService } from './services/llm/llmService.js';
 
@@ -63,6 +70,13 @@ export function createApp(config: AppConfig = getConfig()) {
   app.use('/api/auth', authRouter);
   app.use('/api/integrations', integrationCallbackRouter);
   app.use('/api', requireSession);
+  app.use('/api/profile', profileRouter);
+  app.use('/api/team', teamRouter);
+  app.use('/api/flows', flowRouter);
+  app.use('/api/schedules', scheduleRouter);
+  app.use('/api/reports', reportRouter);
+  app.use('/api/models', modelsRouter);
+  app.use('/api/research', researchRouter);
   app.use('/api/hubs', hubRouter);
   app.use('/api/integrations', integrationRouter);
   app.use('/api/conversations', conversationRouter);

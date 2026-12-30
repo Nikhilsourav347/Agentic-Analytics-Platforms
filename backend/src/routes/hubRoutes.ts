@@ -7,7 +7,7 @@ import { authorizeDataset, hasTeam, listTeams } from '../auth/access.js';
 import { actorOf, asyncRoute, currentSession } from '../auth/http.js';
 import { InProcessMCPClient } from '../core/context.js';
 import { authorizedSources, runHubAnalysis, withHubDataset } from '../services/hubs/hubAnalytics.js';
-import { collectionName, connectionInput, discoverSource, openSecret, sealSecret } from '../services/hubs/connections.js';
+import { collectionName, connectionInput, discoverSource, discoverUriTree, openSecret, sealSecret } from '../services/hubs/connections.js';
 import { auditHub, canCreateHub, canManageHub, canReadSource, confirmHub, createHub, Hub, HubSource, hubDb, hubInput, hubs, listHubs, requireHub, updateHub } from '../services/hubs/hubStore.js';
 import { previewDocument, purgeHubSource, reindexDocument, storeHubFile } from '../services/hubs/knowledge.js';
 import { retrieveHubEvidence } from '../mcp/tools/hubKnowledgeTools.js';
@@ -153,6 +153,19 @@ hubRouter.post('/:id/datasets', asyncRoute(async (req, res) => {
   if (hub.sources.some((source) => source.datasetId === dataset.id)) throw new RequestError(409, 'Dataset is already linked.');
   const entry: HubSource = { id: randomUUID(), title: dataset.title, kind: 'dataset', datasetId: dataset.id };
   res.status(201).json(await view(actor, await updateHub(actor, hub, { sources: [...hub.sources, entry] }, 'hub.dataset.link')));
+}));
+
+hubRouter.post('/:id/mongo/discover', limited(8), asyncRoute(async (req, res) => {
+  const actor = actorOf(res);
+  const hub = await managerHub(actor, req.params.id);
+  const { uri, database } = z.object({
+    uri: z.string().min(10).max(1024),
+    database: z.string().regex(/^[\w-]{1,63}$/).optional(),
+  }).parse(req.body);
+  const tree = await discoverUriTree(uri, database);
+  await confirmHub(actor, hub, true);
+  await auditHub(actor, hub._id, 'hub.mongo.discover');
+  res.json(tree);
 }));
 
 hubRouter.post('/:id/mongo/test', limited(8), asyncRoute(async (req, res) => {

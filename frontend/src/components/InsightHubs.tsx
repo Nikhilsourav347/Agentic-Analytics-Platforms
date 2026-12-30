@@ -106,6 +106,9 @@ function HubDetail({ hub, back, openAsk, update }: {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [database, setDatabase] = useState({ title: '', uri: '', database: '' });
+  const [tree, setTree] = useState<{ name: string; collections: { name: string }[] }[]>([]);
+  const [listDenied, setListDenied] = useState(false);
+  const [expandedDb, setExpandedDb] = useState<string>('');
   const [available, setAvailable] = useState<string[]>([]);
   const [chosen, setChosen] = useState<string[]>([]);
   const [datasetOptions, setDatasetOptions] = useState<{ id: string; title: string }[]>([]);
@@ -192,23 +195,79 @@ function HubDetail({ hub, back, openAsk, update }: {
       </form>
       <form className={card + ' grid gap-3'} onSubmit={submit(async () => {
         if (!available.length) {
-          const { data } = await api.post<{ collections: string[] }>(path + '/mongo/test', database);
-          setAvailable(data.collections);
-          setNotice(data.collections.length ? 'Connection verified. Choose collections to link.' : 'Connection verified. No supported collection names were found.');
+          const { data } = await api.post<{ databases: { name: string; collections: { name: string }[] }[]; listDenied: boolean; suggestedDatabase?: string }>(
+            path + '/mongo/discover',
+            { uri: database.uri, database: database.database || undefined }
+          );
+          setTree(data.databases);
+          setListDenied(data.listDenied);
+          if (data.databases.length) {
+            const first = data.databases[0];
+            setExpandedDb(first.name);
+            setDatabase((current) => ({ ...current, database: first.name }));
+            setAvailable(first.collections.map((c) => c.name));
+            setNotice(`Connected. Discovered ${data.databases.length} database(s). Select a database folder and collections to link.`);
+          } else if (data.listDenied) {
+            setNotice('Connected, but this account cannot list all databases. Enter the database name below and click Connect again.');
+          } else {
+            setNotice('Connected. No eligible databases or collections were found.');
+          }
         } else {
           await send('post', '/mongo', { ...database, collections: chosen });
-          setDatabase({ title: '', uri: '', database: '' }); setAvailable([]); setChosen([]);
+          setDatabase({ title: '', uri: '', database: '' }); setTree([]); setListDenied(false); setExpandedDb(''); setAvailable([]); setChosen([]);
+          setNotice('Read-only MongoDB connection encrypted and linked.');
         }
       })}>
         <h3 className="flex items-center gap-2 font-semibold"><Database size={17} /> Connect MongoDB</h3>
-        <p className="text-sm text-slate-600">Use a read-only account and an endpoint approved in server configuration.</p>
-        {(['title', 'uri', 'database'] as const).map((name) => <Field name={{ title: 'Connection name', uri: 'MongoDB URI', database: 'Database name' }[name]} key={name}>
-          <input required className={field} type={name === 'uri' ? 'password' : 'text'} autoComplete="off" value={database[name]} onChange={(event) => {
-            setDatabase((current) => ({ ...current, [name]: event.target.value })); setAvailable([]); setChosen([]);
-          }} /></Field>)}
-        {!!available.length && <fieldset className="grid gap-1"><legend className="text-sm font-medium">Collections</legend>{available.map((name) => <label key={name} className="flex gap-2 text-sm"><input type="checkbox" checked={chosen.includes(name)}
-          disabled={chosen.length === 8 && !chosen.includes(name)} onChange={(event) => setChosen((items) => event.target.checked ? [...items, name] : items.filter((item) => item !== name))} />{name}</label>)}</fieldset>}
-        <button disabled={busy || !!available.length && !chosen.length} className={secondary + ' justify-self-start'}>{available.length ? 'Save connection' : 'Test connection'}</button>
+        <p className="text-sm text-slate-600">Paste a single <code>mongodb://</code> or <code>mongodb+srv://</code> read-only connection URI. Credentials are encrypted and never shown after saving.</p>
+        <Field name="Connection name"><input required className={field} autoComplete="off" value={database.title} placeholder="e.g. Sales Production" onChange={(event) => setDatabase((current) => ({ ...current, title: event.target.value }))} /></Field>
+        <Field name="MongoDB connection URL"><input required className={field} type="password" autoComplete="off" value={database.uri} placeholder="mongodb://user:pass@host:27017/db or mongodb+srv://..." onChange={(event) => {
+          setDatabase((current) => ({ ...current, uri: event.target.value })); setTree([]); setListDenied(false); setAvailable([]); setChosen([]);
+        }} /></Field>
+        {listDenied && (
+          <Field name="Database name (fallback)"><input className={field} autoComplete="off" value={database.database} placeholder="Enter authorized database name" onChange={(event) => {
+            setDatabase((current) => ({ ...current, database: event.target.value })); setAvailable([]); setChosen([]);
+          }} /></Field>
+        )}
+        {!!tree.length && (
+          <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <p className="text-xs font-semibold text-slate-600">Discovered Databases & Collections</p>
+            {tree.map((dbNode) => (
+              <div key={dbNode.name} className="rounded-lg bg-white p-2 text-sm">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExpandedDb(expandedDb === dbNode.name ? '' : dbNode.name);
+                    setDatabase((current) => ({ ...current, database: dbNode.name }));
+                    setAvailable(dbNode.collections.map((c) => c.name));
+                    setChosen([]);
+                  }}
+                  className="flex w-full items-center gap-2 text-left font-medium"
+                >
+                  <FolderOpen size={15} className="text-blue-600" />
+                  <span>{dbNode.name}</span>
+                  <span className="ml-auto text-xs text-slate-500">{dbNode.collections.length} collection(s)</span>
+                </button>
+                {expandedDb === dbNode.name && (
+                  <div className="mt-2 grid gap-1 pl-6">
+                    {dbNode.collections.map((c) => (
+                      <label key={c.name} className="flex items-center gap-2 text-xs">
+                        <input
+                          type="checkbox"
+                          checked={chosen.includes(c.name)}
+                          disabled={chosen.length === 8 && !chosen.includes(c.name)}
+                          onChange={(event) => setChosen((items) => event.target.checked ? [...items, c.name] : items.filter((item) => item !== c.name))}
+                        />
+                        {c.name}
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+        <button disabled={busy || (!!available.length && !chosen.length)} className={secondary + ' justify-self-start'}>{available.length ? 'Save selected sources' : 'Connect & Discover'}</button>
       </form>
     </div>}
     {tab === 'Files' && <section className={card}>

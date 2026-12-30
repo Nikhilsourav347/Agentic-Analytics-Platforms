@@ -7,6 +7,7 @@ import { getLLMService } from './services/llm/llmService.js';
 import { restoreModelSettings } from './routes/adminRoutes.js';
 import { prepareAuth } from './auth/accounts.js';
 import { loadSavedDatasets } from './services/datasets/datasetService.js';
+import { startSchedulerDaemon, stopSchedulerDaemon } from './services/scheduler/scheduler.js';
 
 const config = getConfig();
 
@@ -34,6 +35,7 @@ async function start() {
     if (llm.error) console.log(llm.error);
     const missing = llm.models?.filter((model) => !model.available).map((model) => model.model);
     if (llm.reachable && missing?.length) console.log(`Missing local models: ${missing.join(', ')}`);
+    startSchedulerDaemon();
   });
   server.on('error', (error: NodeJS.ErrnoException) => {
     const detail = error.code === 'EADDRINUSE'
@@ -43,6 +45,7 @@ async function start() {
     process.exitCode = 1;
   });
   const shutdown = async () => {
+    stopSchedulerDaemon();
     server.close();
     await MongoService.getInstance().closeAtlas().catch(() => undefined);
     await mongoose.disconnect().catch(() => undefined);

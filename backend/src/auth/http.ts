@@ -51,6 +51,7 @@ authRouter.post('/login', rateLimit({ windowMs: 10 * 60_000, limit: 20, skipSucc
   }
   await revokeSession(token(req));
   const session = await issueSession(actor);
+  void mongoose.connection.db?.collection('auth_users').updateOne({ _id: actor._id as any }, { $set: { lastLoginAt: new Date() } }).catch(() => undefined);
   logAuth('auth.login', actor);
   res.cookie(COOKIE, session.token, { ...options, maxAge: session.maxAge, secure: req.secure });
   res.json({ user: accountView(actor) });

@@ -29,15 +29,40 @@ Screenshots show the running application with synthetic data and demonstration a
 
 ## What you can do
 
-- Ask about trends, comparisons, contributors, and forecasts. Inspect the query, evidence, and live agent trace.
-- Resume, search, rename, or delete your conversations. History and dashboard results stay in local MongoDB.
-- Import CSV, JSON, or XLSX files individually, in batches, or by folder. Preview rows and inferred fields before selecting a dataset.
-- Assign datasets to teams and workers. Disable accounts, reset passwords, inspect audit events, test local database connections, or tune inference settings from the admin workspace.
-- Create Insight Hubs, link approved dataset and MongoDB sources, and select multiple Hubs in Ask Agent. The planner decomposes supported comparison questions into dataset-specific tasks and preserves source boundaries in its results.
+- **Personalized Home Dashboard:** Displays real authorized KPIs, pinned charts/answers, authorized Insight Hubs, recent and scheduled reports (open, view, download Markdown/CSV/JSON, delete), upcoming schedules, saved Flows, notifications, and connection alerts.
+- **Ask Agent with `+` Menu Hub Selection:** Ask questions across one or multiple authorized Hubs with source citations, charts, tables, Pin to Home, Save as Flow, Create Schedule, and Export Report. The `+` menu beside the chat input holds **Add photos** (local OCR notice), **Add files** (CSV/XLSX/JSON/PDF/DOCX/TXT), and **Connect Hubs** (tick-mark selection panel — no Hub chips cluttering the chat input or message bubbles).
+- **Insight Hubs:** Independent workspaces with datasets, file/folder uploads, local vector RAG search, and a single `mongodb://` / `mongodb+srv://` URI discovery tree showing accessible databases and collections (read-only, AES-256-GCM encrypted, SSRF-protected).
+- **Integrations:** Official read-only OAuth 2.0 connectors for Gmail, Google Drive, Outlook, OneDrive, and Google Calendar with private-by-default isolation (requires provider client credentials and `OFFLINE_MODE=false`).
+- **Insight Flows:** Reusable declarative JSON workflows (manual, natural-language drafted, or converted from Ask Agent) with dynamic input parameters (`month`, `year`, `date_range`, `region`, `product`, `department`), ordered visual steps, versioning, team sharing, execution history, and report generation.
+- **Ask Schedule Agent & Persistent Scheduler:** Natural-language scheduling generating an editable Flow draft, preview run, explicit confirmation gate, timezone-aware relative periods (`today`, `yesterday`, `previous_week`, `previous_month`, `current_month`, `last_30_days`), job locking, idempotency, bounded retries, missed-run recovery, pause/resume/Run Now, owner permission revalidation, and Home report notifications.
+- **Insight Research:** Plan-first research across authorized internal Hubs with optional configured web search (`INSIGHTAI_WEB_SEARCH_URL` / `INSIGHTAI_WEB_SEARCH_KEY`), never fabricating external competitors or sources.
+- **AI Models Monitoring:** Live Ollama status and MongoDB-persisted telemetry (invocations, tokens, latency, success/fail/fallback rates, Recharts time series, host RAM/CPU and optional `nvidia-smi` GPU/VRAM metrics) without storing user prompts.
+- **Hierarchical RBAC:** Deny-by-default `ADMIN`, `TEAM_LEADER` (scoped strictly to creating/managing `WORKER` accounts in their own team), and `WORKER` roles enforced server-side across APIs, MCP tools, Hubs, RAG search, Flows, Schedules, and Reports.
+- **Exact Navigation:** Home · Ask Agent · Insight Hubs · Integrations · More (Flows, Research, Schedules) · AI Models · Administration (Admin/Team Leader) · Settings (Appearance, Preferences, Privacy, Admin System, About InsightAI + interactive Architecture diagram, Help).
+
+### InsightAI 2.0 Logical Architecture
+
+```text
+UI → Auth & Authorization Gateway → Ask Agent / Flow Engine / Scheduler / Research
+   → Orchestrator Agent → Multi-Hub Query Planner → Authorized Source Routing
+   → Query Agent / Local RAG / Integration Tools / Research Tools
+   → Query Guardian & MCP → Read-only Data Retrieval → Data Fusion Engine
+   → Evidence Engine → Insights Agent → Output Validation → Charts, Reports & Home
+```
+
+### Latest Verification Results (`feature/insightai-v2`)
+
+- `npm.cmd run typecheck` (backend + frontend): PASS (`0`)
+- `npm.cmd run build` (backend + frontend): PASS (`0`)
+- `backend/tests/platformV2.test.ts`: 6/6 PASS
+- `backend/tests/app.test.ts`: 5/5 PASS
+- `backend/tests/hubFeatures.test.ts`: 9/9 PASS (standalone)
+- `node.exe evals/v2.cjs` (isolated MongoDB): PASS (`V2_EXIT=0`)
+- `node.exe evals/access.cjs` (isolated MongoDB): PASS (`ACCESS_EXIT=0`)
 
 ## Version history
 
-The verified legacy baseline is `ddf25e4`, available on `legacy/insightai-v1` and at `v1.0-stable`. Hub development is on `feature/insightai-v2`. Create separate worktrees to keep your current changes.
+The verified legacy baseline is `ddf25e4`, available on `legacy/insightai-v1` and at `v1.0-stable`. InsightAI 2.0 development is on `feature/insightai-v2` (including auth fix `8c418e5`). Create separate worktrees to keep your current changes.
 
 ```powershell
 git fetch origin --tags

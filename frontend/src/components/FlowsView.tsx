@@ -171,10 +171,10 @@ export const FlowsView: React.FC<{ onScheduleFlow?: (flowId: string) => void; in
             </div>
             {draft.steps.map((step, idx) => (
               <div key={step.id} className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                <div className="flex items-center gap-2">
+                <div className="grid items-center gap-2 sm:grid-cols-[auto_1fr_170px_auto]">
                   <span className="text-xs font-semibold text-slate-500">{idx + 1}.</span>
-                  <input className="workspace-input flex-1" value={step.title} onChange={(e) => updateStep(step.id, { title: e.target.value })} />
-                  <select className="workspace-input w-40" value={step.operation} onChange={(e) => updateStep(step.id, { operation: e.target.value as FlowStep['operation'] })}>
+                  <input className="workspace-input min-w-0" value={step.title} onChange={(e) => updateStep(step.id, { title: e.target.value })} placeholder="Step title" />
+                  <select className="workspace-input" value={step.operation} onChange={(e) => updateStep(step.id, { operation: e.target.value as FlowStep['operation'] })}>
                     <option value="aggregate_metric">Aggregate KPI</option>
                     <option value="breakdown">Breakdown</option>
                     <option value="compare_previous">Compare Previous</option>
@@ -182,7 +182,7 @@ export const FlowsView: React.FC<{ onScheduleFlow?: (flowId: string) => void; in
                     <option value="search_knowledge">Search Docs</option>
                     <option value="summary_section">Summary</option>
                   </select>
-                  {draft.steps.length > 1 && <button type="button" onClick={() => setDraft((d) => ({ ...d, steps: d.steps.filter((s) => s.id !== step.id) }))} className="text-slate-400 hover:text-rose-600"><Trash2 size={15} /></button>}
+                  {draft.steps.length > 1 ? <button type="button" onClick={() => setDraft((d) => ({ ...d, steps: d.steps.filter((s) => s.id !== step.id) }))} className="text-slate-400 hover:text-rose-600"><Trash2 size={15} /></button> : <span />}
                 </div>
                 <input className="workspace-input" value={step.prompt} onChange={(e) => updateStep(step.id, { prompt: e.target.value })} placeholder="Question executed for this step (supports {{month}}, {{region}})" />
               </div>

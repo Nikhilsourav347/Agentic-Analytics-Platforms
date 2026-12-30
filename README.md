@@ -11,7 +11,16 @@ InsightAI turns plain-English questions into MongoDB-backed charts, KPIs, foreca
 
 ## Interface
 
-### Insight Hubs development
+### InsightAI 2.0 Enterprise Workspace
+
+| Personalized Home Dashboard | Ask Agent (`+` Menu · Connect Hubs) |
+| --- | --- |
+| ![Personalized Home dashboard with real KPIs, pinned revenue chart, navigation, notifications, and profile menu](docs/screenshots/v2-home.png) | ![Ask Agent with plus-menu Connect Hubs tick panel and compact 2 Hubs selected indicator](docs/screenshots/v2-ask-agent-plus.png) |
+| **Insight Flows** ![Insight Flows natural-language generator, step builder, saved Flows, and run history](docs/screenshots/v2-flows.png) | **Ask Schedule Agent & Schedules** ![Ask Schedule Agent wizard, active weekly schedule, and execution history](docs/screenshots/v2-schedules.png) |
+| **Insight Research** ![Plan-first Insight Research with honest internal-only indicator when web search is unconfigured](docs/screenshots/v2-research.png) | **AI Models & Hardware Telemetry** ![AI Models monitoring showing real RAM, CPU, and RTX 3050 GPU/VRAM telemetry](docs/screenshots/v2-ai-models.png) |
+| **Settings → About & Architecture** ![Settings About InsightAI tab with interactive question-to-evidence architecture diagram](docs/screenshots/v2-settings-about.png) | **Administration** ![Administration panel with hierarchical accounts, roles, teams, and dataset assignments](docs/screenshots/v2-admin.png) |
+
+### Insight Hubs
 
 | Insight Hubs | Multi-Hub Ask |
 | --- | --- |

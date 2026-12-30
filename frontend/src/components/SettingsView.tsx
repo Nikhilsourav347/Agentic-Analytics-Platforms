@@ -121,7 +121,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ role, theme, onTheme
       {tab === 'privacy' && (
         <section className="workspace-panel max-w-2xl space-y-4">
           <h3 className="flex items-center gap-2 text-base font-semibold"><Shield size={18} className="text-blue-600" /> Privacy & Local Storage</h3>
-          <p className="text-sm text-slate-600">All AI inference executes locally on Ollama (`127.0.0.1:11434`). Private mailboxes, personal conversations, and chat attachments remain isolated per owner by default — including from administrators.</p>
+          <p className="text-sm text-slate-600">All AI inference executes locally on Ollama (<code>127.0.0.1:11434</code>). Private mailboxes, personal conversations, and chat attachments remain isolated per owner by default — including from administrators.</p>
           <button type="button" onClick={clearCache} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium hover:border-rose-400 hover:text-rose-700">
             <Trash2 size={15} /> Clear local client cache
           </button>
@@ -135,7 +135,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ role, theme, onTheme
           <section className="workspace-panel space-y-2">
             <h3 className="flex items-center gap-2 text-lg font-semibold"><Info size={19} className="text-blue-600" /> About InsightAI 2.0</h3>
             <p className="text-sm text-slate-600">
-              Local-first Agentic Enterprise Intelligence Platform powered by three custom 1.5B quantized models (`insightai-orchestrator:1.5b`, `insightai-query:1.5b`, `insightai-insights:1.5b`), MongoDB, MCP tool isolation, Query Guardian, Evidence Engine, Insight Hubs, Flows, and persistent Scheduling.
+              Local-first Agentic Enterprise Intelligence Platform powered by three custom 1.5B quantized models (<code>insightai-orchestrator:1.5b</code>, <code>insightai-query:1.5b</code>, <code>insightai-insights:1.5b</code>), MongoDB, MCP tool isolation, Query Guardian, Evidence Engine, Insight Hubs, Flows, and persistent Scheduling.
             </p>
           </section>
           <WorkspaceArchitecture />

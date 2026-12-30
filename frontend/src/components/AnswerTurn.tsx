@@ -112,15 +112,15 @@ export const AnswerTurn: React.FC<AnswerTurnProps> = ({ turn, live, isLatest, bu
       {turn.status === 'error' && (
         <div className="flex gap-4">
           <div className="h-8 w-8 rounded-full bg-rose-100 flex items-center justify-center shrink-0 border border-rose-200">
-            <ShieldAlert className="h-4 w-4 text-rose-600" />
+            <ShieldAlert className="h-4 w-4 text-rose-700" />
           </div>
           <div className="flex-1 min-w-0 max-w-[85%]">
             <div className="bg-rose-50 border border-rose-200 p-5 rounded-2xl rounded-tl-sm text-rose-700 shadow-sm">
               <div className="flex items-start justify-between mb-2 gap-3">
-                <h3 className="font-bold text-rose-800 flex items-center gap-2">
-                  <AlertCircle className="h-4 w-4" /> {response?.requiresClarification ? 'Need a bit more detail' : 'Agent notice'}
+                <h3 className="font-bold flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4" /> {response?.requiresClarification ? 'Check the selected dataset' : 'Agent notice'}
                 </h3>
-                {!busy && (
+                {!busy && !response?.requiresClarification && (
                   <button
                     onClick={() => onAsk(turn.question)}
                     className="px-3 py-1.5 rounded-lg bg-white border border-rose-200 hover:bg-rose-50 text-rose-700 font-medium text-xs transition flex items-center gap-1.5"
@@ -129,7 +129,16 @@ export const AnswerTurn: React.FC<AnswerTurnProps> = ({ turn, live, isLatest, bu
                   </button>
                 )}
               </div>
-              <p className="text-sm text-rose-600">{turn.error}</p>
+              <p className="text-sm">{turn.error}</p>
+              {!!response?.followUps?.length && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {response.followUps.map((question: string) => (
+                    <button key={question} disabled={busy} onClick={() => onAsk(question)} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-left text-xs text-slate-700 hover:border-blue-400 disabled:opacity-50">
+                      {question}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
             {steps.length > 0 && (
               <div className="mt-3">
@@ -175,7 +184,7 @@ export const AnswerTurn: React.FC<AnswerTurnProps> = ({ turn, live, isLatest, bu
               </div>
             </div>
 
-            {response.data && (
+            {response.data?.rows?.length > 0 && (
               <div className="space-y-4">
                 <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
                   <DynamicChart visualization={response.visualization} data={response.data} onSelect={drill} />
@@ -206,9 +215,11 @@ export const AnswerTurn: React.FC<AnswerTurnProps> = ({ turn, live, isLatest, bu
 
             {isLatest && (
               <div className="mt-5 flex gap-2 overflow-x-auto pb-2 no-scrollbar">
-                <button onClick={onOpenDashboard} className="px-4 py-1.5 bg-blue-50 border border-blue-200 text-blue-700 text-xs font-medium rounded-full hover:bg-blue-100 whitespace-nowrap transition inline-flex items-center gap-1.5">
-                  <LayoutDashboard className="h-3 w-3" /> Added to dashboard
-                </button>
+                {response.data?.rows?.length > 0 && (
+                  <button onClick={onOpenDashboard} className="px-4 py-1.5 bg-blue-50 border border-blue-200 text-blue-700 text-xs font-medium rounded-full hover:bg-blue-100 whitespace-nowrap transition inline-flex items-center gap-1.5">
+                    <LayoutDashboard className="h-3 w-3" /> Added to dashboard
+                  </button>
+                )}
                 {(response.followUps ?? []).map((q: string) => (
                   <button
                     key={q}

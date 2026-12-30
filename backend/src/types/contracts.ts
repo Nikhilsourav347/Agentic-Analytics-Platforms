@@ -6,8 +6,9 @@ import { DatasetConfig } from '../config/dataset.js';
  * by every agent, so there is one definition of "intent", "query plan" and "insight".
  */
 
-export function buildIntentSchema(dataset: DatasetConfig) {
+export function buildIntentSchema(dataset: DatasetConfig, allowUnanswerable = false) {
   const ids = dataset.intents.map((i) => i.id);
+  if (allowUnanswerable) ids.push('unanswerable');
   return z.object({
     intent: z.string().refine((v) => ids.includes(v), {
       message: `intent must be one of: ${ids.join(', ')}`,
@@ -15,6 +16,8 @@ export function buildIntentSchema(dataset: DatasetConfig) {
     metric: z.string().default('revenue'),
     dimensions: z.array(z.string()).default([]),
     filters: z.record(z.any()).default({}),
+    aggregation: z.enum(['count', 'average']).optional(),
+    grounding: z.object({ phrase: z.string(), field: z.string() }).optional(),
     timeRange: z.string().default('last_12_months'),
     requiresComparison: z.boolean().default(false),
     requiresRCA: z.boolean().default(false),

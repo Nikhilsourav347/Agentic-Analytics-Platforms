@@ -93,7 +93,7 @@ const KpiTile: React.FC<{ kpi: DashboardKpi }> = ({ kpi }) => {
         {kpi.change && (
           <span
             className={`inline-flex items-center text-xs font-semibold ${
-              direction === 'down' ? 'text-rose-600' : direction === 'up' ? 'text-emerald-600' : 'text-slate-600'
+              direction === 'down' ? 'text-rose-700' : direction === 'up' ? 'text-emerald-600' : 'text-slate-600'
             }`}
           >
             {direction === 'down' && <ArrowDownRight className="h-3 w-3" />}
@@ -234,7 +234,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ items, onRemove, o
                       <p className="text-lg font-bold text-slate-800">
                         {headline.value}
                         {headline.change && (
-                          <span className={`ml-2 text-xs font-semibold ${changeDirection(headline.change) === 'down' ? 'text-rose-600' : 'text-emerald-600'}`}>
+                          <span className={`ml-2 text-xs font-semibold ${changeDirection(headline.change) === 'down' ? 'text-rose-700' : 'text-emerald-600'}`}>
                             {headline.change}
                           </span>
                         )}

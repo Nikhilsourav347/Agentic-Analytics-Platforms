@@ -7,6 +7,7 @@ import { DatasetConfig, DatasetField } from './dataset.js';
  */
 
 const fieldsOf = (ds: DatasetConfig) => ds.collections[ds.primaryCollection]?.fields ?? [];
+export const RECORD_COUNT_METRIC = '_recordCount';
 
 export function metricFields(ds: DatasetConfig): DatasetField[] {
   return fieldsOf(ds).filter((f) => f.role === 'metric');
@@ -27,7 +28,10 @@ export function defaultMetric(ds: DatasetConfig): string {
 /** Words that refer to a field: its aliases, its name and its label, longest first. */
 export function aliasesOf(f: DatasetField): string[] {
   const split = f.name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ').toLowerCase();
-  const words = [...(f.aliases ?? []), f.name.toLowerCase(), split, (f.label ?? '').toLowerCase(), (f.plural ?? '').toLowerCase()];
+  const label = (f.label ?? '').toLowerCase();
+  const paymentAliases = /^(?:payment (?:method|mode)|mode of payment)$/.test(split) ? ['payment method', 'payment mode', 'mode of payment'] : [];
+  const words = [...(f.aliases ?? []), ...paymentAliases, f.name.toLowerCase(), split, label, (f.plural ?? '').toLowerCase(),
+    ...(f.role === 'metric' && label.startsWith('total ') ? [label.slice(6)] : [])];
   return [...new Set(words.filter(Boolean))].sort((a, b) => b.length - a.length);
 }
 
@@ -53,6 +57,7 @@ export function dimensionsInText(ds: DatasetConfig, text: string): string[] {
 }
 
 export function metricLabel(ds: DatasetConfig, metric: string | undefined): string {
+  if (metric === RECORD_COUNT_METRIC) return 'Matching records';
   const f = field(ds, metric);
   if (f?.label) return f.label;
   const name = metric ?? 'value';

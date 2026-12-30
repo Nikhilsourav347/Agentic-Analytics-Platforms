@@ -12,6 +12,9 @@ const EnvSchema = z.object({
   BIND_HOST: z.enum(['127.0.0.1', '::1', '0.0.0.0']).default('127.0.0.1'),
   MONGODB_URI: z.string().default('mongodb://127.0.0.1:27017/insightai'),
   DB_NAME: z.string().optional(),
+  ATLAS_MONGODB_URI: z.string().optional(),
+  ATLAS_DB_NAME: z.string().regex(/^[\w-]{1,63}$/).optional(),
+  ATLAS_DATASETS: z.string().optional(),
   DATASET: z.string().default('sales'),
   TIME_ANCHOR: z.enum(['latest-data', 'wall-clock']).default('latest-data'),
   CORS_ORIGINS: z.string().default('http://localhost:3000,http://127.0.0.1:3000'),
@@ -62,6 +65,7 @@ export interface AppConfig {
   bindHost: string;
   mongoUri: string;
   dbName: string;
+  atlas?: { uri: string; host: string; dbName?: string; datasets?: AtlasDataset[] };
   dataset: string;
   timeAnchor: 'latest-data' | 'wall-clock';
   corsOrigins: string[];
@@ -72,6 +76,63 @@ export interface AppConfig {
   offlineMode: boolean;
   resultCacheTtlMs: number;
   llm: LLMConfig;
+}
+
+const atlasField = z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/)
+  .refine((name) => !['_id', '__proto__', 'constructor', 'prototype'].includes(name));
+const atlasDatasets = z.array(z.object({
+  collection: z.string().regex(/^[a-zA-Z_][\w-]{0,79}$/),
+  title: z.string().trim().min(1).max(80).optional(),
+  metrics: z.array(atlasField).min(1).max(25),
+  dimensions: z.record(atlasField, z.array(z.string().min(1).max(100)).max(50)).default({}),
+  dateField: atlasField.optional(),
+  currencySymbol: z.string().max(3).optional(),
+})).min(1).max(12);
+
+type AtlasDataset = z.infer<typeof atlasDatasets>[number];
+
+function readAtlas(env: z.infer<typeof EnvSchema>): AppConfig['atlas'] {
+  if (!env.ATLAS_MONGODB_URI && !env.ATLAS_DB_NAME && !env.ATLAS_DATASETS) return undefined;
+  if (env.OFFLINE_MODE) throw new Error('Set OFFLINE_MODE=false to enable the Atlas data source.');
+  if (!env.ATLAS_MONGODB_URI) {
+    throw new Error('Set ATLAS_MONGODB_URI to enable the Atlas data source.');
+  }
+  const message = 'Use a MongoDB Atlas SRV connection string with TLS enabled in ATLAS_MONGODB_URI.';
+  let uri: URL;
+  try { uri = new URL(env.ATLAS_MONGODB_URI); } catch { throw new Error(message); }
+  const options = new Set(['appname', 'retrywrites', 'w', 'authsource', 'authmechanism', 'tls', 'ssl']);
+  if (uri.protocol !== 'mongodb+srv:' || !/^[\w.-]+\.mongodb\.net$/i.test(uri.hostname) ||
+      uri.port || uri.hash || !uri.username || !uri.password ||
+      [...uri.searchParams].some(([key, value]) => !options.has(key.toLowerCase()) ||
+        (/^(tls|ssl)$/i.test(key) && value !== 'true'))) throw new Error(message);
+  let pathDb: string | undefined;
+  const rawPath = uri.pathname.replace(/^\/+/, '');
+  if (rawPath) {
+    let decoded: string;
+    try { decoded = decodeURIComponent(rawPath); } catch { throw new Error(message); }
+    if (!/^[\w-]{1,63}$/.test(decoded)) throw new Error('ATLAS_DB_NAME in ATLAS_MONGODB_URI must match [A-Za-z0-9_-]{1,63}.');
+    pathDb = decoded;
+  }
+  const dbName = env.ATLAS_DB_NAME ?? pathDb;
+  if (!env.ATLAS_DATASETS) {
+    return { uri: env.ATLAS_MONGODB_URI, host: uri.hostname, dbName };
+  }
+  if (!dbName) {
+    throw new Error('Set ATLAS_DB_NAME when ATLAS_DATASETS is configured.');
+  }
+  let datasets: AtlasDataset[];
+  try { datasets = atlasDatasets.parse(JSON.parse(env.ATLAS_DATASETS)); } catch {
+    throw new Error('ATLAS_DATASETS must be a JSON array of collection definitions with allowlisted numeric metrics and optional dimensions.');
+  }
+  const collections = new Set<string>();
+  for (const spec of datasets) {
+    const fields = [...spec.metrics, ...Object.keys(spec.dimensions), ...(spec.dateField ? [spec.dateField] : [])];
+    if (collections.has(spec.collection) || new Set(fields).size !== fields.length || fields.length > 50) {
+      throw new Error('ATLAS_DATASETS requires unique collection and field names, with up to 50 visible fields per collection.');
+    }
+    collections.add(spec.collection);
+  }
+  return { uri: env.ATLAS_MONGODB_URI, host: uri.hostname, dbName, datasets };
 }
 
 export function loadConfig(source: Record<string, string | undefined> = process.env): AppConfig {
@@ -107,6 +168,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     bindHost: env.BIND_HOST,
     mongoUri: env.MONGODB_URI,
     dbName: env.DB_NAME ?? (mongo?.pathname.slice(1) || 'insightai'),
+    atlas: readAtlas(env),
     dataset: env.DATASET,
     timeAnchor: env.TIME_ANCHOR,
     corsOrigins: env.CORS_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean),

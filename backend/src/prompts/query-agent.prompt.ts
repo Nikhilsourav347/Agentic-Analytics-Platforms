@@ -8,8 +8,24 @@ export function buildQueryAgentPrompt(dataset: DatasetConfig, timeRules = ''): s
   const collection = dataset.primaryCollection;
   const dims = dataset.collections[collection].fields.filter((f) => f.role === 'dimension').map((f) => f.name);
   const metrics = dataset.collections[collection].fields.filter((f) => f.role === 'metric').map((f) => f.name);
-  const dateField = dataset.collections[collection].dateField ?? 'date';
+  const dateField = dataset.collections[collection].dateField;
+  const filterFields = dateField ? [...dims, dateField] : dims;
   const sums = metrics.map((m) => `"${m}": { "$sum": "$${m}" }`).join(', ');
+  const groupId = dateField
+    ? `{ "$dateToString": { "format": "%Y-%m", "date": "$${dateField}" } }`
+    : dims[0] ? `"$${dims[0]}"` : 'null';
+  const examplePipeline = dateField
+    ? `[
+    { "$match": { "${dateField}": { "$gte": "2026-01-01T00:00:00.000Z", "$lt": "2026-04-01T00:00:00.000Z" } } },
+    { "$group": { "_id": ${groupId}, ${sums} } },
+    { "$sort": { "_id": 1 } }
+  ]`
+    : `[
+    { "$group": { "_id": ${groupId}, ${sums} } }
+  ]`;
+  const exampleExplanation = dateField
+    ? 'Monthly totals for January to March 2026.'
+    : dims[0] ? `Totals grouped by ${dims[0]}.` : 'Overall totals.';
   const fields = dataset.collections[collection].fields
     .filter((f) => f.role !== 'system')
     .map((f) => `${f.name} (${f.type === 'date' ? 'Date' : f.type})`)
@@ -25,7 +41,7 @@ STRICT AGENT RULES:
 - NEVER invent fields or collections. Collection MUST be "${collection}".
 - Use ONLY these stages: $match, $group, $project, $sort, $limit, $unwind, $count.
 - NEVER generate JavaScript ($where, $function, $accumulator, eval, mapReduce) or write stages ($out, $merge, $lookup).
-- Put every filter (${[...dims, dateField].join(', ')}) in a $match stage BEFORE the $group.
+- Put every filter (${filterFields.join(', ')}) in a $match stage BEFORE the $group.
 - "Top N" means $sort descending on the metric, then $limit N.
 - A single headline number means one $group with _id: null.
 - The QUESTION decides the time period. The intent's timeRange is only a rough hint; if it disagrees with the question (for example "last month" vs "last_2_months"), follow the question.
@@ -35,12 +51,8 @@ OUTPUT FORMAT:
 Return a raw JSON object with NO markdown formatting or commentary:
 {
   "collection": "${collection}",
-  "pipeline": [
-    { "$match": { "${dateField}": { "$gte": "2026-01-01T00:00:00.000Z", "$lt": "2026-04-01T00:00:00.000Z" } } },
-    { "$group": { "_id": { "$dateToString": { "format": "%Y-%m", "date": "$${dateField}" } }, ${sums} } },
-    { "$sort": { "_id": 1 } }
-  ],
-  "explanation": "Monthly totals for January to March 2026."
+  "pipeline": ${examplePipeline},
+  "explanation": "${exampleExplanation}"
 }
 `;
 }

@@ -33,10 +33,22 @@ export function AdminOperations() {
     <form className="workspace-panel space-y-3" onSubmit={(e) => {
       e.preventDefault(); void run(async () => { await api.post('/api/admin/database/probe', { uri }); setNotice('MongoDB connection test passed.'); });
     }}>
-      <h2 className="text-lg font-semibold">Database connection test</h2>
-      <p className="text-sm text-slate-500">Test a local MongoDB endpoint here. To change the active database, set the URI in the backend environment and restart.</p>
+      <h2 className="text-lg font-semibold">MongoDB connection tests</h2>
+      <p className="text-sm text-slate-500">Test a local endpoint or the Atlas data source configured in the backend environment.</p>
       <label className="block text-sm">Local MongoDB URI<input autoComplete="off" className="workspace-input mt-1" value={uri} onChange={(e) => setUri(e.target.value)} /></label>
-      <button disabled={busy} className="workspace-button">Test connection</button>
+      <div className="flex flex-wrap gap-2">
+        <button disabled={busy} className="workspace-button">Test local connection</button>
+        <button type="button" disabled={busy} className="workspace-button" onClick={() => void run(async () => {
+          const { data } = await api.get('/api/admin/database/atlas');
+          const dbText = data.database || 'Atlas';
+          const skipped = data.skipped ? ` (${data.skipped} skipped without numeric metrics)` : '';
+          setNotice(
+            data.mode === 'auto'
+              ? `Atlas connected${data.host ? ` (${data.host})` : ''}. Auto-discovered ${data.collections} dataset(s) from ${dbText}${skipped}.`
+              : `Atlas connected to ${dbText}${data.host ? ` (${data.host})` : ''}. Verified read access to ${data.collections} configured collection(s).`
+          );
+        })}>Test Atlas connection</button>
+      </div>
     </form>
     <section className="workspace-panel">
       <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">Audit logs</h2>

@@ -31,12 +31,12 @@ export function asksUnsupported(question: string, dataset: DatasetConfig): boole
 }
 
 /** Named months, years and quarters are specific periods; the model handles those. */
-const SPECIFIC_PERIOD =
+export const SPECIFIC_PERIOD =
   /\b(jan(uary)?|feb(ruary)?|march|apr(il)?|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?|q[1-4]|20\d\d|since|from .* to|until)\b/i;
 
 const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, six: 6, twelve: 12 };
 
-function timeRangeOf(q: string): { range?: string; phrase?: string } {
+export function timeRangeOf(q: string): { range?: string; phrase?: string } {
   if (/\b(last|this|latest|previous|past) month\b/.test(q)) return { range: 'last_month', phrase: 'last month' };
   const n = q.match(/\b(?:last|past|previous) (\d+|one|two|three|six|twelve) months\b/);
   if (n) {

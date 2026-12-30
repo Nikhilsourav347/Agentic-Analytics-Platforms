@@ -158,6 +158,38 @@ input:not([type="file"]):not(.bg-transparent), select, textarea { background-col
 .workspace-button:hover:not(:disabled) { border-color: #818cf8; color: #6751e5; }
 .workspace-button:disabled { opacity: .55; }
 .login-hero { background: radial-gradient(ellipse at 80% 74%, #5044a5, transparent 67%), #222047; }
-.architecture-arrow { animation: arrow-emphasis 2.8s ease-in-out infinite; }
-.architecture-node[aria-pressed=true] { box-shadow: inset 0 0 0 1px #7065ff; }
-@keyframes arrow-emphasis { 50% { opacity: .5; } }
+.briefing-card {
+  background-color: var(--briefing-surface);
+  border-color: var(--briefing-border);
+}
+.briefing-card .briefing-accent { color: var(--briefing-accent); }
+.briefing-card[data-kind="overall"] {
+  --briefing-surface: #eef2ff;
+  --briefing-border: #c7d2fe;
+  --briefing-accent: #4338a2;
+}
+.briefing-card[data-kind="decline"] {
+  --briefing-surface: #fff1f4;
+  --briefing-border: #fecdd6;
+  --briefing-accent: #9f224b;
+}
+.briefing-card[data-kind="gain"] {
+  --briefing-surface: #ecf9f2;
+  --briefing-border: #a7e5c7;
+  --briefing-accent: #126044;
+}
+[data-theme="dark"] .briefing-card[data-kind="overall"] {
+  --briefing-surface: #252e52;
+  --briefing-border: #485686;
+  --briefing-accent: #c2caff;
+}
+[data-theme="dark"] .briefing-card[data-kind="decline"] {
+  --briefing-surface: #392637;
+  --briefing-border: #734459;
+  --briefing-accent: #ffc0d1;
+}
+[data-theme="dark"] .briefing-card[data-kind="gain"] {
+  --briefing-surface: #1b3635;
+  --briefing-border: #3a605a;
+  --briefing-accent: #9ee8c9;
+}

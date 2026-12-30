@@ -12,16 +12,17 @@ export const SettingsView: React.FC = () => {
       <section className="rounded-2xl border border-slate-200 bg-white p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="flex items-center gap-2 text-sm text-slate-500"><Database size={16} /> Offline analytics</p>
+            <p className="flex items-center gap-2 text-sm text-slate-500"><Database size={16} /> {health?.offlineMode === false ? 'Analytics services' : 'Offline analytics'}</p>
             <h2 className="mt-2 text-2xl font-semibold">{loading && !health ? 'Checking services…' :
-              health?.analyticsOperational && health.offlineMode ? 'Operational' : health ? 'Services need attention' : 'Backend unavailable'}</h2>
+              health?.analyticsOperational ? 'Operational' : health ? 'Services need attention' : 'Backend unavailable'}</h2>
           </div>
           <button onClick={refresh} disabled={loading} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm hover:border-blue-400">
             <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Refresh
           </button>
         </div>
-        <dl className="mt-5 grid grid-cols-2 gap-3 border-t border-slate-200 pt-4 text-sm md:grid-cols-4">
+        <dl className="mt-5 grid grid-cols-2 gap-3 border-t border-slate-200 pt-4 text-sm md:grid-cols-5">
           <div><dt className="text-slate-500">Database</dt><dd className="break-words">{health?.database ?? 'Unknown'}</dd></div>
+          <div><dt className="text-slate-500">Atlas</dt><dd className="break-words" title={health?.atlas?.host}>{health?.atlas?.configured ? `${health.atlas.dbName} (${health.atlas.collections}${health.atlas.mode === 'auto' ? ', auto' : ''})` : health ? 'Not configured' : 'Unknown'}</dd></div>
           <div><dt className="text-slate-500">Ollama</dt><dd>{health?.llmStatus ?? 'Unknown'}</dd></div>
           <div><dt className="text-slate-500">Default mode</dt><dd>{health?.executionMode === 'multi-agent' ? 'Multi-agent' : health ? 'Optimized' : 'Unknown'}</dd></div>
           <div><dt className="text-slate-500">Deterministic fallback</dt><dd>{health ? health.allowFallback ? 'Enabled' : 'Disabled' : 'Unknown'}</dd></div>

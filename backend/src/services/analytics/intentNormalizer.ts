@@ -1,5 +1,5 @@
 import { DatasetConfig, DatasetField, dimensionNames, metricNames } from '../../config/dataset.js';
-import { aliasesOf, dimensionFields, dimensionOfIntent, metricFields } from '../../config/semantics.js';
+import { aliasesOf, dimensionFields, dimensionOfIntent, metricFields, RECORD_COUNT_METRIC } from '../../config/semantics.js';
 import { Intent } from '../../types/contracts.js';
 
 /**
@@ -47,8 +47,11 @@ export function normalizeIntent(raw: Intent, dataset: DatasetConfig): Normalized
   const fields = dataset.collections[dataset.primaryCollection]?.fields ?? [];
 
   // Metric
-  let metric = lookup(metricFields(dataset), raw.metric);
-  if (!metric || !metrics.includes(metric)) {
+  const aggregation = raw.aggregation === 'count' || (raw.aggregation === 'average' && raw.intent === 'kpi')
+    ? raw.aggregation
+    : undefined;
+  let metric = aggregation === 'count' ? RECORD_COUNT_METRIC : lookup(metricFields(dataset), raw.metric);
+  if (!metric || (aggregation !== 'count' && !metrics.includes(metric))) {
     metric = metrics[0] ?? 'revenue';
     corrections.push(`metric "${raw.metric}" is not in the dataset; using "${metric}"`);
   } else if (metric !== raw.metric) {
@@ -69,7 +72,7 @@ export function normalizeIntent(raw: Intent, dataset: DatasetConfig): Normalized
   // Time range
   let timeRange = dataset.timeRanges.includes(raw.timeRange) ? raw.timeRange : TIME_ALIASES[key(raw.timeRange)];
   if (!timeRange || !dataset.timeRanges.includes(timeRange)) {
-    timeRange = 'last_12_months';
+    timeRange = dataset.timeRanges.includes('last_12_months') ? 'last_12_months' : 'all_time';
     corrections.push(`time range "${raw.timeRange}" is not supported; using "${timeRange}"`);
   }
 
@@ -138,7 +141,7 @@ export function normalizeIntent(raw: Intent, dataset: DatasetConfig): Normalized
   }
 
   return {
-    intent: { intent, metric, dimensions, filters, timeRange, requiresComparison, requiresRCA },
+    intent: { intent, metric, dimensions, filters, timeRange, requiresComparison, requiresRCA, ...(aggregation ? { aggregation } : {}) },
     corrections,
   };
 }

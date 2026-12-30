@@ -17,7 +17,8 @@ export function message(error: any): string {
 }
 
 export const whoAmI = async (): Promise<User> => (await api.get('/api/auth/me')).data.user;
-export const login = async (username: string, password: string): Promise<User> => (await api.post('/api/auth/login', { username, password })).data.user;
+export const login = async (username: string, password: string, role: Role): Promise<User> =>
+  (await api.post('/api/auth/login', { username, password, role })).data.user;
 export const logout = () => api.post('/api/auth/logout');
 export const conversations = async (): Promise<Conversation[]> => (await api.get('/api/conversations')).data.conversations;
 export const openChat = async (id: string): Promise<Conversation> => (await api.get('/api/conversations/' + id)).data.conversation;

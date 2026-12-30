@@ -5,7 +5,6 @@ import { buildQueryAgentPrompt, compactSchema, intentGuidance, QUERY_AGENT_REPAI
 import { formatTimeContext, timeContextFromSchema } from '../../services/query/timeContext.js';
 import { QueryGuardian, QueryValidationResult } from '../../security/queryGuardian.js';
 import { QueryPlanSchema, QueryResultData } from '../../types/contracts.js';
-import { FallbackHandler } from '../../utils/fallbackHandler.js';
 import { buildTemplatePlan, TemplatePlan } from '../../services/query/queryTemplates.js';
 
 export interface AnalyticsQueryAgentInput {
@@ -44,9 +43,11 @@ export class AnalyticsQueryAgent implements Agent<AnalyticsQueryAgentInput, Anal
 
     // Exact date ranges for "last month", "last 3 months", etc., so the model never computes dates.
     const collection = ctx.dataset.primaryCollection;
-    const dateField = ctx.dataset.collections[collection]?.dateField ?? 'date';
+    const dateField = ctx.dataset.collections[collection]?.dateField;
     const time = timeContextFromSchema(schema, collection, ctx.config.timeAnchor);
-    const timeRules = formatTimeContext(time, dateField);
+    const timeRules = dateField
+      ? formatTimeContext(time, dateField)
+      : 'TIME RULES: This dataset has no date field. Do not filter or group by date.';
     const template = buildTemplatePlan(intent, question, ctx.dataset, time);
     const systemPrompt = buildQueryAgentPrompt(ctx.dataset, timeRules);
     const guidance = intentGuidance(ctx.dataset, intent?.intent);
@@ -60,7 +61,7 @@ export class AnalyticsQueryAgent implements Agent<AnalyticsQueryAgentInput, Anal
         return { collection, pipeline: userPipeline, explanation: 'Pipeline edited by the user.' };
       }
       // Standard intents get a pipeline built from the intent: no model call, no repair round trips.
-      if (ctx.config.fastPath && template?.supported) {
+      if ((ctx.config.fastPath || intent.aggregation) && template?.supported) {
         step.setSource('template');
         step.detail({ method: 'template', stages: template.pipeline.map((s) => Object.keys(s)[0]), explanation: template.explanation });
         return { collection: template.collection, pipeline: template.pipeline, explanation: template.explanation };
@@ -77,13 +78,14 @@ export class AnalyticsQueryAgent implements Agent<AnalyticsQueryAgentInput, Anal
       });
       const result = generated
         ? this.toPlan(ctx, generated, `Generated pipeline for: "${question}"`)
-        : this.fallbackPlan(ctx, question, step, '', template);
+        : this.fallbackPlan(step, '', template);
       step.detail({ stages: result.pipeline.map((s) => Object.keys(s)[0]), explanation: result.explanation });
       return result;
     });
 
     // 2. Validate with the Query Guardian
-    let validation = await this.guard(ctx, plan);
+    const filters = userPipeline ? {} : intent.filters ?? {};
+    let validation = await this.guard(ctx, plan, filters);
 
     if (!validation.valid && userPipeline) {
       return {
@@ -99,7 +101,7 @@ export class AnalyticsQueryAgent implements Agent<AnalyticsQueryAgentInput, Anal
     if (!validation.valid) {
       repaired = true;
       plan = await this.repair(ctx, question, schema, plan, validation.violations.join(' | '), systemPrompt, guidance, template);
-      validation = await this.guard(ctx, plan);
+      validation = await this.guard(ctx, plan, filters);
       if (!validation.valid) {
         return {
           success: false,
@@ -124,7 +126,7 @@ export class AnalyticsQueryAgent implements Agent<AnalyticsQueryAgentInput, Anal
     if (!response.success && !repaired && !/^MONGODB_UNAVAILABLE|^RESULT_LIMIT/.test(response.error ?? '')) {
       repaired = true;
       const retryPlan = await this.repair(ctx, question, schema, { ...plan, pipeline: safePipeline }, response.error || 'Execution error', systemPrompt, guidance, template);
-      const retryValidation = await this.guard(ctx, retryPlan);
+      const retryValidation = await this.guard(ctx, retryPlan, filters);
       if (retryValidation.valid) {
         plan = retryPlan;
         safePipeline = retryValidation.sanitizedPipeline || retryPlan.pipeline;
@@ -153,10 +155,11 @@ export class AnalyticsQueryAgent implements Agent<AnalyticsQueryAgentInput, Anal
       step.detail({ rows: rows.length, problem: problem ?? 'none' });
       return problem;
     });
-    if (shapeProblem && !repaired && !userPipeline) {
+    const usedTemplate = template?.supported && JSON.stringify(plan.pipeline) === JSON.stringify(template.pipeline);
+    if (shapeProblem && !repaired && !userPipeline && !usedTemplate) {
       repaired = true;
       const retryPlan = await this.repair(ctx, question, schema, { ...plan, pipeline: safePipeline }, `Wrong result shape: ${shapeProblem}`, systemPrompt, guidance, template);
-      const retryValidation = await this.guard(ctx, retryPlan);
+      const retryValidation = await this.guard(ctx, retryPlan, filters);
       if (retryValidation.valid) {
         const retryPipeline = retryValidation.sanitizedPipeline || retryPlan.pipeline;
         const retry = await ctx.mcp.executeQuery(retryPlan.collection, retryPipeline);
@@ -224,13 +227,9 @@ export class AnalyticsQueryAgent implements Agent<AnalyticsQueryAgentInput, Anal
   }
 
   /**
-   * Used when the model is unavailable. The intent template is preferred (it matches the classified
-   * intent); the keyword plan is the last resort. A template identical to the plan that just failed
-   * is skipped so a repair does not retry the same pipeline.
+   * Use the intent template only if it can express the question. Avoid retrying a failed plan.
    */
   private fallbackPlan(
-    ctx: RunContext,
-    question: string,
     step: { setSource: (s: 'fallback') => void },
     prefix: string,
     template?: TemplatePlan,
@@ -240,19 +239,26 @@ export class AnalyticsQueryAgent implements Agent<AnalyticsQueryAgentInput, Anal
     if (template?.supported && JSON.stringify(template.pipeline) !== JSON.stringify(failed?.pipeline)) {
       return { collection: template.collection, pipeline: template.pipeline, explanation: `${prefix}${template.explanation}` };
     }
-    if (!template?.supported) throw new Error('UNSUPPORTED_QUESTION: Try a total, monthly trend, or breakdown using fields from the active dataset.');
-    const fallback = FallbackHandler.getFallbackPlan(question);
-    return {
-      collection: ctx.dataset.primaryCollection,
-      pipeline: fallback.pipeline,
-      explanation: `${prefix}${fallback.explanation}`,
-    };
+    throw new Error('ANALYSIS_UNVERIFIED: A query for this question could not be verified.');
   }
 
-  private guard(ctx: RunContext, plan: Plan): Promise<QueryValidationResult> {
+  private guard(ctx: RunContext, plan: Plan, filters: Record<string, unknown>): Promise<QueryValidationResult> {
     return ctx.tracer.step({ agent: 'Query Guardian', action: 'Validate pipeline is read-only' }, async (step) => {
       step.setSource('tool');
       const validation = QueryGuardian.validate(plan.collection, plan.pipeline);
+      if (validation.valid) {
+        const sourceMatches = [];
+        for (const stage of validation.sanitizedPipeline ?? plan.pipeline) {
+          if (!stage.$match) break;
+          sourceMatches.push(stage.$match);
+        }
+        for (const [field, value] of Object.entries(filters)) {
+          if (sourceMatches.some((match) => match[field] === value || match[field]?.$eq === value)) continue;
+          if (validation.valid) step.detail({ requiredFilters: filters });
+          validation.valid = false;
+          validation.violations.push(`Apply ${field} = ${JSON.stringify(value)} in a leading $match stage.`);
+        }
+      }
       step.detail({ valid: validation.valid, risk: validation.risk, violations: validation.violations });
       if (!validation.valid) step.fail(validation.violations.join(' | '));
       return validation;
@@ -276,7 +282,7 @@ export class AnalyticsQueryAgent implements Agent<AnalyticsQueryAgentInput, Anal
         'repaired'
       );
       if (generated) return this.toPlan(ctx, generated, 'Repaired pipeline after error');
-      return this.fallbackPlan(ctx, question, step, 'Repaired via fallback: ', template, failed);
+      return this.fallbackPlan(step, 'Repaired via fallback: ', template, failed);
     });
   }
 }

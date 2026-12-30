@@ -4,6 +4,7 @@ export interface SessionState {
   sessionId: string;
   previousIntent?: string;
   previousMetric?: string;
+  aggregation?: 'count' | 'average' | null;
   previousDimensions?: string[];
   filters?: Record<string, any>;
   timeRange?: string;
@@ -48,7 +49,7 @@ export class SessionManager {
     const updated: SessionState = {
       ...existing,
       ...state,
-      filters: { ...existing.filters, ...(state.filters || {}) },
+      filters: state.filters ?? existing.filters,
       lastUpdated: Date.now(),
     };
 

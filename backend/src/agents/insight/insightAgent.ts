@@ -73,12 +73,13 @@ export class InsightAgent implements Agent<InsightInput, InsightResult> {
 
     // Anti-hallucination guard: no rows means no insight.
     if (rows.length === 0) {
+      const values = Object.values(intent?.filters ?? {}).filter((value) => typeof value === 'string' || typeof value === 'number');
       return ctx.tracer.step({ agent: this.name, action: 'No data returned' }, async (step) => {
         step.setSource('engine');
         return {
           visualization: { type: 'table' as const, title: 'No data for this question', xAxis: 'N/A', yAxis: 'N/A' },
           insight: {
-            summary: `No records matched this question${periodLabel ? ` for ${periodLabel}` : ''}. Try a wider time range or remove a filter.`,
+            summary: `No records matched ${values.length ? values.join(', ') : 'this question'}${periodLabel ? ` in ${periodLabel}` : ''}.`,
             evidence: [],
             confidence: 0.0,
             kpis: [],
@@ -212,7 +213,9 @@ export class InsightAgent implements Agent<InsightInput, InsightResult> {
 
     const metricLabel = metricWord(this.dataset, metric);
     const dim = dimensionOfIntent(this.dataset, intentName);
-    const template = dim ? `{metric} by ${dimensionLabel(this.dataset, dim)}` : INTENT_TITLES[intentName] ?? '{metric} result';
+    const template = dim ? `{metric} by ${dimensionLabel(this.dataset, dim)}` :
+      intent?.aggregation === 'average' ? 'Average {metric} per record' : intent?.aggregation === 'count' ? '{metric}' :
+        INTENT_TITLES[intentName] ?? '{metric} result';
     let title = template.replace('{metric}', metricLabel);
     title = title.charAt(0).toUpperCase() + title.slice(1);
     if (periodLabel) title += ` · ${periodLabel}`;

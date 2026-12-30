@@ -56,8 +56,9 @@ async function run() {
     assert.equal(resp.status, expected, method + ' ' + route + ' ' + String(JSON.stringify(data)).slice(0, 800));
     return { data, response: resp };
   }
-  async function login(username) {
-    const { response } = await request('POST', '/auth/login', 200, undefined, { username, password });
+  async function login(username, role) {
+    const { response, data } = await request('POST', '/auth/login', 200, undefined, { username, password, role });
+    assert.equal(data.user.role, role);
     const cookie = response.headers.get('set-cookie');
     assert.match(cookie, /HttpOnly/i);
     assert.match(cookie, /SameSite=Strict/i);
@@ -67,7 +68,7 @@ async function run() {
   try {
     await request('GET', '/datasets', 401);
     await request('POST', '/auth/login', 401, undefined, { username: initial.username, password: 'wrong-long-password' });
-    const admin = await login(initial.username);
+    const admin = await login(initial.username, 'ADMIN');
     await request('POST', '/datasets/samples', 200, admin, {});
     await request('PUT', '/admin/teams/sales-team', 204, admin, { name: 'Sales team' });
     await request('PUT', '/admin/teams/people-team', 204, admin, { name: 'People team' });
@@ -78,8 +79,10 @@ async function run() {
     await request('POST', '/admin/users', 201, admin, leaderAccount);
     const { data: { user: workerUser } } = await request('POST', '/admin/users', 201, admin, workerAccount);
 
-    const leader = await login(leaderAccount.username);
-    const worker = await login(workerAccount.username);
+    const wrongRole = await request('POST', '/auth/login', 401, undefined, { username: workerAccount.username, password, role: 'ADMIN' });
+    assert.equal(wrongRole.response.headers.get('set-cookie'), null);
+    const leader = await login(leaderAccount.username, 'TEAM_LEADER');
+    const worker = await login(workerAccount.username, 'WORKER');
     for (const cookie of [leader, worker]) {
       const { data } = await request('GET', '/datasets', 200, cookie);
       assert.deepEqual(data.datasets.map((dataset) => dataset.id), ['sample_sales']);
@@ -160,8 +163,8 @@ async function run() {
       await request('POST', '/auth/logout', 204, cookie, {});
       await request('GET', '/auth/me', 401, cookie);
     }
-    const renewedAdmin = await login(initial.username);
-    const renewedWorker = await login(workerAccount.username);
+    const renewedAdmin = await login(initial.username, 'ADMIN');
+    const renewedWorker = await login(workerAccount.username, 'WORKER');
     await request('PATCH', '/admin/users/' + workerUser._id, 200, renewedAdmin, { enabled: false });
     await request('GET', '/auth/me', 401, renewedWorker);
     await request('POST', '/auth/login', 401, undefined, { username: workerAccount.username, password });

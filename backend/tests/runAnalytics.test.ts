@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { runAnalytics } from '../src/core/runAnalytics.js';
+import { buildCsvDataset } from '../src/services/datasets/csvDataset.js';
 import { runStore } from '../src/observability/runStore.js';
 import { FakeMCP, FakeProvider, llmServiceWith, testConfig } from './helpers/fakes.js';
 
@@ -29,6 +30,74 @@ let counter = 0;
 const params = (question: string) => ({ question, sessionId: `test-session-${++counter}` });
 
 describe('runAnalytics', () => {
+  it('answers shorthand using an imported category value and a verified count', async () => {
+    const { dataset } = buildCsvDataset('Payments', 'Date,Payment Method,Amount\n2026-09-01,UPI,100\n2026-09-02,Cash,50\n');
+    const mcp = new FakeMCP([{ _id: null, _recordCount: 1, amount: 100 }]);
+    const res = await runAnalytics(params('UPI payment order'), {
+      dataset, mcp, config: testConfig(), llm: llmServiceWith(undefined),
+    });
+
+    expect(res.success).toBe(true);
+    expect(mcp.executed[0]).toMatchObject({
+      collection: dataset.primaryCollection,
+      pipeline: expect.arrayContaining([{ $match: { paymentMethod: 'UPI' } }]),
+    });
+    expect(mcp.executed[0].pipeline[1].$group._recordCount).toEqual({ $sum: 1 });
+    expect(res.insight?.summary).toMatch(/for upi: matching dataset records numbered 1/i);
+    expect(res.insight?.kpis).toContainEqual(expect.objectContaining({ label: 'Total Amount' }));
+  });
+
+  it('preserves empty results for a known category and never runs an unfiltered substitute', async () => {
+    const mcp = new FakeMCP([]);
+    const res = await runAnalytics(params('How many records for South last month?'), { mcp, config: testConfig() });
+
+    expect(mcp.executed).toHaveLength(1);
+    expect(mcp.executed[0].pipeline[0].$match).toMatchObject({ region: 'South', date: expect.any(Object) });
+    expect(res.insight?.summary).toMatch(/No records matched South/);
+    expect(res.followUps).toContain('Count records for South overall');
+  });
+
+  it('offers related dataset fields when there is no payment data', async () => {
+    const mcp = new FakeMCP();
+    const res = await runAnalytics(params('UPI payment order'), { mcp, config: testConfig() });
+
+    expect(res.requiresClarification).toBe(true);
+    expect(res.error).toMatch(/couldn’t match.*data in Sales/);
+    expect(res.followUps?.length).toBeGreaterThan(0);
+    expect(mcp.executed).toHaveLength(0);
+  });
+
+  it('uses the named numeric metric for an average and labels the evidence as an average', async () => {
+    const { dataset } = buildCsvDataset('Payments', 'Date,Payment Method,Amount\n2026-09-01,UPI,100\n2026-09-02,UPI,300\n');
+    const mcp = new FakeMCP([{ _id: null, amount: 200 }]);
+    const res = await runAnalytics(params('Average amount paid via UPI'), {
+      dataset, mcp, config: testConfig(), llm: llmServiceWith(undefined),
+    });
+
+    expect(res.success).toBe(true);
+    expect(mcp.executed[0].pipeline).toEqual(expect.arrayContaining([
+      { $match: { paymentMethod: 'UPI' } },
+      { $group: { _id: null, amount: { $avg: '$amount' } } },
+    ]));
+    expect(res.insight?.summary).toMatch(/average amount per record was.*200/i);
+  });
+
+  it('allows grounded model paraphrases and rejects a guessed result with no grounding', async () => {
+    const question = 'Which part of the country brought in the most money?';
+    const answer = { intent: 'regional_analysis', metric: 'revenue', dimensions: ['region'], timeRange: 'all_time' };
+    const run = (grounding?: object) => {
+      const mcp = new FakeMCP([{ _id: 'North', revenue: 200 }]);
+      const llm = llmServiceWith(new FakeProvider(() => JSON.stringify({ ...answer, grounding })));
+      return { mcp, result: runAnalytics(params(question), { config: testConfig(), llm, mcp }) };
+    };
+    const guessed = run();
+    expect((await guessed.result).requiresClarification).toBe(true);
+    expect(guessed.mcp.executed).toHaveLength(0);
+    const grounded = run({ phrase: 'part of the country', field: 'region' });
+    expect((await grounded.result).success).toBe(true);
+    expect(grounded.mcp.executed[0].pipeline).toContainEqual({ $limit: 1 });
+  });
+
   it('runs the full pipeline through the LLM and reports real sources, timings and usage', async () => {
     const provider = scriptedModel();
     const mcp = new FakeMCP();

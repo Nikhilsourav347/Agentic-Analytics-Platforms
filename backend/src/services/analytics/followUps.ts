@@ -20,12 +20,12 @@ function switchMetric(ds: DatasetConfig, metric?: string): string | undefined {
 }
 
 export function suggestFollowUps(
-  intent: { intent?: string; metric?: string; filters?: Record<string, unknown> } | undefined,
+  intent: { intent?: string; metric?: string; filters?: Record<string, unknown>; aggregation?: string; timeRange?: string } | undefined,
   rows: Row[],
   evidence: Array<{ label: string; change: string }> = [],
   ds: DatasetConfig = getDataset()
 ): string[] {
-  if (!intent?.intent || rows.length === 0) return [];
+  if (!intent?.intent) return [];
   const metric = intent.metric ?? metricFields(ds)[0]?.name;
   const word = metricWord(ds, metric);
   const out: Array<string | undefined> = [];
@@ -33,6 +33,17 @@ export function suggestFollowUps(
   // Keep a filter ("South") in time-based suggestions so the next question stays in scope.
   const filterValue = Object.values(intent.filters ?? {}).find((v): v is string => typeof v === 'string');
   const scope = filterValue ? ` for ${filterValue}` : '';
+  if (!rows.length || intent.aggregation) {
+    const measure = metricWord(ds, metricFields(ds).find((field) => /^total sales$|^revenue$|^amount$/i.test(metricWord(ds, field.name)))?.name ?? metricFields(ds)[0]?.name);
+    const available = ds.intents.filter((item) => item.dimension && !(item.dimension in (intent.filters ?? {})));
+    const other = (available.find((item) => item.dimension === 'orderStatus') ?? available[0])?.dimension;
+    return [
+      ...(intent.timeRange !== 'all_time' && filterValue ? [`Count records${scope} overall`] : []),
+      ...(other ? [rows.length && intent.aggregation === 'count' ? `Count records by ${dimensionLabel(ds, other)}${scope}` :
+        `Show ${measure} by ${dimensionLabel(ds, other)}${rows.length ? scope : ''}`] : []),
+      ...(rows.length && filterValue ? [`Show monthly ${measure}${scope}`] : []),
+    ];
+  }
   const firstDim = (except?: string) => dimensionOfIntent(ds, ds.intents.find((i) => i.dimension && i.dimension !== except)?.id);
   const byFirst = firstDim();
   const switchTo = switchMetric(ds, metric);

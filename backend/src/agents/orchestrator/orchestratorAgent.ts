@@ -3,13 +3,13 @@ import { tryLLM } from '../../core/llmStep.js';
 import { buildOrchestratorPrompt } from '../../prompts/orchestrator.prompt.js';
 import { compactSchema } from '../../prompts/query-agent.prompt.js';
 import { buildIntentSchema, Intent, QueryResultData } from '../../types/contracts.js';
-import { FallbackHandler } from '../../utils/fallbackHandler.js';
 import { RCAEvidenceService } from '../../services/analytics/rcaEvidenceService.js';
 import { InsightAgent, InsightResult } from '../insight/insightAgent.js';
 import { AnalyticsQueryAgent } from '../query/analyticsQueryAgent.js';
 import { normalizeIntent } from '../../services/analytics/intentNormalizer.js';
 import { classifyByRules } from '../../services/analytics/ruleClassifier.js';
-import { aliasesOf, breakdownIntentFor, defaultMetric, dimensionsInText, metricInText, wordPattern } from '../../config/semantics.js';
+import { aliasesOf, breakdownIntentFor, defaultMetric, dimensionFields, dimensionLabel, metricFields, metricInText, metricWord, RECORD_COUNT_METRIC, wordPattern } from '../../config/semantics.js';
+import { classifyDatasetQuestion, questionScope } from '../../services/analytics/datasetQuestion.js';
 import { drillDownTemplate, suggestFollowUps } from '../../services/analytics/followUps.js';
 import { describePeriod, timeContextFromSchema } from '../../services/query/timeContext.js';
 
@@ -83,6 +83,28 @@ export class OrchestratorAgent implements Agent<OrchestratorInput, OrchestratorO
             return normalized;
           })
         : await this.classify(question, schema, ctx);
+      if (!intent) {
+        const metrics = metricFields(ctx.dataset).slice(0, 5).map((field) => metricWord(ctx.dataset, field.name));
+        const dimensions = dimensionFields(ctx.dataset);
+        const named = questionScope(question, ctx.dataset).dimensions;
+        const relatedFields = named.length ? dimensions.filter((field) => named.includes(field.name)) : dimensions;
+        const related = relatedFields
+          .slice(0, 4).map((field) => dimensionLabel(ctx.dataset, field.name));
+        const category = named.length === 1 ? relatedFields[0] : undefined;
+        const categories = category?.values?.slice(0, 5);
+        const followUps = (named.length && metrics[0] ? named.map((dim) => `Show ${metrics[0]} by ${dimensionLabel(ctx.dataset, dim)}`) : ctx.dataset.sampleQuestions ?? []).slice(0, 3);
+        root.detail({ outcome: 'no grounded interpretation', metrics, related });
+        return {
+          success: false,
+          question,
+          requiresClarification: true,
+          error: `I couldn’t match this request to the data in ${ctx.dataset.title}. ` +
+            (metrics.length ? `Available metrics include ${metrics.join(', ')}. ` : '') +
+            (categories?.length ? `Known ${dimensionLabel(ctx.dataset, category?.name)} values include ${categories.join(', ')}.` :
+              related.length ? `You can explore results by ${related.join(', ')}.` : ''),
+          followUps,
+        };
+      }
 
       const plan = await ctx.tracer.step({ agent: this.name, action: 'Build execution plan' }, async (step) => {
         step.setSource('engine');
@@ -100,7 +122,8 @@ export class OrchestratorAgent implements Agent<OrchestratorInput, OrchestratorO
 
       ctx.sessions.updateSession(ctx.sessionId, {
         previousIntent: intent.intent,
-        previousMetric: intent.metric,
+        previousMetric: intent.aggregation === 'count' ? defaultMetric(ctx.dataset) : intent.metric,
+        aggregation: intent.aggregation ?? null,
         previousDimensions: intent.dimensions,
         filters: intent.filters,
         timeRange: intent.timeRange,
@@ -120,7 +143,23 @@ export class OrchestratorAgent implements Agent<OrchestratorInput, OrchestratorO
         : Promise.resolve(null);
 
       // 4. Query agent: pipeline generation, guardian validation, MCP execution
-      const queryResult = await this.queryAgent.run({ question, intent, schema, pipeline: userPipeline }, ctx);
+      const queryResult = await this.queryAgent.run({ question, intent, schema, pipeline: userPipeline }, ctx).catch((error: unknown) => {
+        if (!(error instanceof Error) || !error.message.startsWith('ANALYSIS_UNVERIFIED:')) throw error;
+        return null;
+      });
+      if (!queryResult) {
+        await supplementalPromise;
+        const measure = metricWord(ctx.dataset, intent.metric);
+        const filters = Object.values(intent.filters).join(', ');
+        return {
+          success: false,
+          question,
+          intent,
+          requiresClarification: true,
+          error: 'I found relevant fields, but couldn’t verify a query for this calculation. Try a more specific breakdown or time range.',
+          followUps: intent.metric === RECORD_COUNT_METRIC ? [] : [`Show total ${measure}${filters ? ` for ${filters}` : ''}`],
+        };
+      }
       if (!queryResult.success || !queryResult.data) {
         await supplementalPromise;
         root.fail(`QUERY_AGENT_ERROR: ${queryResult.error}`);
@@ -179,8 +218,9 @@ export class OrchestratorAgent implements Agent<OrchestratorInput, OrchestratorO
     });
   }
 
-  private async classify(question: string, schema: any, ctx: RunContext): Promise<OrchestratorIntent> {
+  private async classify(question: string, schema: any, ctx: RunContext): Promise<OrchestratorIntent | undefined> {
     const raw = await this.rawIntent(question, schema, ctx);
+    if (!raw) return undefined;
     return ctx.tracer.step({ agent: this.name, action: 'Validate intent' }, async (step) => {
       step.setSource('engine');
       const { intent, corrections } = normalizeIntent(raw, ctx.dataset);
@@ -196,10 +236,16 @@ export class OrchestratorAgent implements Agent<OrchestratorInput, OrchestratorO
     });
   }
 
-  private rawIntent(question: string, schema: any, ctx: RunContext): Promise<OrchestratorIntent> {
+  private rawIntent(question: string, schema: any, ctx: RunContext): Promise<OrchestratorIntent | undefined> {
     return ctx.tracer.step({ agent: this.name, action: 'Classify intent' }, async (step) => {
       const q = question.toLowerCase().trim();
       const session = ctx.sessions.getSession(ctx.sessionId);
+      const scope = questionScope(question, ctx.dataset);
+      if (scope.ambiguous || scope.unmatched) {
+        step.setSource('engine');
+        step.detail({ outcome: scope.ambiguous ? 'several category values in one field' : 'topic or filter is not in the selected dataset' });
+        return undefined;
+      }
 
       // Multi-turn follow-ups reuse what the session already knows.
       const followUp = this.followUpIntent(q, session, ctx);
@@ -210,9 +256,13 @@ export class OrchestratorAgent implements Agent<OrchestratorInput, OrchestratorO
       }
 
       // Clear questions are classified by rules, saving a model call.
-      const ruled = classifyByRules(question, ctx.dataset);
-      if (!followUp && !ruled && !metricInText(ctx.dataset, q) && !dimensionsInText(ctx.dataset, q).length) {
-        throw new Error('UNSUPPORTED_QUESTION: Ask about a metric or grouping in the active dataset.');
+      const standard = classifyByRules(question, ctx.dataset);
+      const grounded = classifyDatasetQuestion(question, ctx.dataset, scope);
+      const ruled = standard ?? (grounded ? { intent: grounded, matched: ['dataset vocabulary'] } : undefined);
+      if (grounded?.aggregation) {
+        step.setSource('rules');
+        step.detail({ aggregation: grounded.aggregation, filters: grounded.filters, dimensions: grounded.dimensions });
+        return grounded;
       }
       if (ruled && ctx.config.fastPath) {
         step.setSource('rules');
@@ -224,14 +274,27 @@ export class OrchestratorAgent implements Agent<OrchestratorInput, OrchestratorO
         label: 'intent',
         role: 'orchestrator',
         system: buildOrchestratorPrompt(ctx.dataset),
-        user: `User Question: "${question}"\nData: ${compactSchema(schema)}\nSession Context: ${JSON.stringify(session ? { previousIntent: session.previousIntent, previousMetric: session.previousMetric, previousDimensions: session.previousDimensions, filters: session.filters, timeRange: session.timeRange } : {})}`,
-        schema: buildIntentSchema(ctx.dataset),
+        user: `User Question: ${JSON.stringify(question)}\nData: ${compactSchema(schema)}\nKnown matches: ${JSON.stringify(scope.filters)}\nSession Context: ${JSON.stringify(followUp ?? {})}`,
+        schema: buildIntentSchema(ctx.dataset, true),
       });
+      const expected = followUp ?? ruled?.intent;
       if (generated) {
         step.detail({ intent: generated.intent, metric: generated.metric, dimensions: generated.dimensions });
-        const expected = followUp ?? ruled?.intent;
-        if (!expected) return generated;
-        const { intent } = normalizeIntent(generated, ctx.dataset);
+        const { intent, corrections } = normalizeIntent(generated, ctx.dataset);
+        if (!expected) {
+          const grounding = generated.grounding;
+          const phrase = grounding?.phrase.trim().toLowerCase();
+          const hasGrounding = !!grounding && !!phrase && phrase.length >= 3 && wordPattern(phrase).test(q) &&
+            [intent.metric, ...intent.dimensions, ...Object.keys(scope.filters)].includes(grounding.field);
+          const hasAnchor = metricInText(ctx.dataset, q) || scope.dimensions.length || Object.keys(scope.filters).length || hasGrounding;
+          if (intent.intent === 'unanswerable' || intent.aggregation || !hasAnchor ||
+            corrections.some((correction) => /not in the dataset|dropped|outside the known categories/.test(correction)) ||
+            Object.entries(intent.filters).some(([key, value]) => scope.filters[key] !== value)) {
+            step.detail({ outcome: 'model did not identify a supported reading scoped to the question' });
+            return undefined;
+          }
+          return { ...intent, filters: scope.filters };
+        }
         const keys = Object.keys(expected.filters);
         const matches = intent.intent === expected.intent && intent.metric === expected.metric &&
           intent.timeRange === expected.timeRange && keys.length === Object.keys(intent.filters).length &&
@@ -243,9 +306,8 @@ export class OrchestratorAgent implements Agent<OrchestratorInput, OrchestratorO
       }
 
       step.setSource('fallback');
-      const intent = followUp ?? ruled?.intent ?? this.keywordIntent(question, q);
-      step.detail({ intent: intent.intent, metric: intent.metric, dimensions: intent.dimensions });
-      return intent;
+      step.detail(expected ? { intent: expected.intent, metric: expected.metric, dimensions: expected.dimensions } : { outcome: 'no grounded interpretation' });
+      return expected;
     });
   }
 
@@ -254,9 +316,9 @@ export class OrchestratorAgent implements Agent<OrchestratorInput, OrchestratorO
     session: ReturnType<RunContext['sessions']['getSession']>,
     ctx: RunContext
   ): OrchestratorIntent | null {
-    if (!session) return null;
+    if (!session?.previousIntent) return null;
 
-    const refersToPrior = /\b(that|this|it|those|these|now|instead)\b/.test(q) ||
+    const refersToPrior = /\b(that|it|those|instead)\b/.test(q) ||
       /^(only|why\??$|compare (?:with|to)|break|show only|use )/.test(q);
     if (!refersToPrior) return null;
 
@@ -268,14 +330,15 @@ export class OrchestratorAgent implements Agent<OrchestratorInput, OrchestratorO
     let requiresComparison = false;
     let requiresRCA = false;
 
-    metric = metricInText(ctx.dataset, q) ?? metric;
+    const requestedMetric = metricInText(ctx.dataset, q);
+    metric = requestedMetric ?? metric;
     const datasetFields = ctx.dataset.collections[ctx.dataset.primaryCollection]?.fields ?? [];
     // Filters first, then look for dimension words in what is left, so "Break Product A down by
     // region" filters to Product A and groups by region instead of by product.
     let rest = q;
     for (const field of datasetFields) {
       for (const value of field.values ?? []) {
-        if (q.includes(value.toLowerCase())) {
+        if (wordPattern(value).test(q)) {
           filters[field.name] = value;
           rest = rest.split(value.toLowerCase()).join(' ');
         }
@@ -303,26 +366,8 @@ export class OrchestratorAgent implements Agent<OrchestratorInput, OrchestratorO
     const topIntent = breakdownIntentFor(ctx.dataset, dimensions[0]);
     if (/\btop\b/.test(q) && topIntent) intent = topIntent;
 
-    return { intent, metric, dimensions, filters, timeRange, requiresComparison, requiresRCA };
-  }
-
-  private keywordIntent(question: string, q: string): OrchestratorIntent {
-    const fallback = FallbackHandler.getFallbackPlan(question);
-    let mapped = fallback.intent === 'root_cause_analysis' ? 'root_cause_analysis' : 'sales_trend';
-    if (fallback.intent !== 'root_cause_analysis') {
-      if (q.includes('region')) mapped = 'regional_analysis';
-      else if (q.includes('product') || q.includes('top 5')) mapped = 'top_products';
-      else if (q.includes('category')) mapped = 'category_analysis';
-      else if (q.includes('compare') || q.includes('month')) mapped = 'comparison';
-    }
-    return {
-      intent: mapped,
-      metric: fallback.metric || 'revenue', // normalizeIntent maps this onto the active dataset
-      dimensions: fallback.dimensions || ['month'],
-      filters: fallback.filters || {},
-      timeRange: fallback.timeRange || 'last_12_months',
-      requiresComparison: q.includes('compare'),
-      requiresRCA: mapped === 'root_cause_analysis' || q.includes('why') || q.includes('decline') || q.includes('decrease'),
-    };
+    const aggregation = !requestedMetric && !requiresComparison && !requiresRCA && (session.aggregation === 'count' || intent === 'kpi')
+      ? session.aggregation : undefined;
+    return { intent, metric, dimensions, filters, timeRange, requiresComparison, requiresRCA, ...(aggregation ? { aggregation } : {}) };
   }
 }

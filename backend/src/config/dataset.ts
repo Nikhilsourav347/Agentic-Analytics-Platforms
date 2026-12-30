@@ -57,8 +57,10 @@ export interface DatasetConfig {
   locale?: string;
   /** Example questions shown in the UI. */
   sampleQuestions?: string[];
-  /** builtin: defined in code; upload: created from a CSV file. */
-  source?: 'builtin' | 'upload' | 'sample';
+  /** builtin: defined in code; upload: created from a CSV file; atlas: read-only remote collection. */
+  source?: 'builtin' | 'upload' | 'sample' | 'atlas';
+  /** Database name on Atlas when auto-discovered across multiple databases. */
+  atlasDbName?: string;
   importFile?: { path: string; batchId: string; format: string };
 }
 

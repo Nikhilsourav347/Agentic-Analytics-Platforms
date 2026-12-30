@@ -5,6 +5,8 @@ import { CsvDataset } from './csvDataset.js';
 import { DatasetConfig, findDataset, getDataset, listDatasets, registerDataset, setDataset, unregisterDataset } from '../../config/dataset.js';
 import { MongoService } from '../database/mongoService.js';
 import { buildCsvDataset, InferredColumn } from './csvDataset.js';
+import { discoverAtlasDatasets, registerAtlasDatasets } from './atlasDatasets.js';
+import { getConfig } from '../../config/env.js';
 
 /**
  * Manages the datasets the app can answer questions about: built-in ones (sales, HR) and CSV
@@ -21,7 +23,7 @@ export interface DatasetSummary {
   id: string;
   title: string;
   description: string;
-  source: 'builtin' | 'upload' | 'sample';
+  source: NonNullable<DatasetConfig['source']>;
   active: boolean;
   rows?: number;
   metrics: string[];
@@ -37,6 +39,8 @@ async function db() {
 async function rowCount(dataset: DatasetConfig): Promise<number | undefined> {
   if (mongoose.connection.readyState !== 1) return undefined;
   try {
+    // Listing datasets and signing in must remain quick when Atlas is offline.
+    if (dataset.source === 'atlas') return undefined;
     return await (await db()).collection(dataset.primaryCollection).estimatedDocumentCount();
   } catch {
     return undefined;
@@ -68,11 +72,18 @@ export async function loadSavedDatasets(): Promise<void> {
   const database = await db();
   const docs = await database.collection(CONFIGS).find({}).toArray();
   for (const doc of docs) {
-    if (doc.config?.id) {
+    if (doc.config?.id && doc.config.source !== 'atlas') {
       const config = doc.config as DatasetConfig;
       if (config.source === 'sample') applySampleMetricOrder(config);
       registerDataset(config);
     }
+  }
+  if (getConfig().atlas?.datasets) {
+    registerAtlasDatasets();
+  } else if (getConfig().atlas) {
+    void discoverAtlasDatasets()
+      .then((res) => console.log(`Atlas auto-discovery complete: ${res.discovered} dataset(s) across ${res.databases.length} database(s).`))
+      .catch((err) => console.warn((err as Error).message));
   }
   const state = await database.collection(CONFIGS).findOne({ _id: 'active' as any });
   const saved = state?.datasetId ? findDataset(String(state.datasetId)) : undefined;
@@ -168,8 +179,21 @@ export async function previewDataset(id: string) {
   const collection = dataset.collections[dataset.primaryCollection];
   const fields = collection.fields.filter((field) => field.role !== 'system' && field.role !== 'id');
   const projection = { ...Object.fromEntries(fields.map((field) => [field.name, 1])), _id: 0 };
-  const rows = await (await db()).collection(dataset.primaryCollection).find({}, { projection, limit: 12, maxTimeMS: 3000 }).toArray();
-  return { fields: fields.map(({ name, label, type, role }) => ({ name, label, type, role })), rows };
+  const rows = await MongoService.getInstance().getDatasetDb(dataset)
+    .then((database) => database.collection(dataset.primaryCollection).find({}, { projection, limit: 12, maxTimeMS: 3000 }).toArray())
+    .catch((error) => {
+      if (dataset.source === 'atlas') {
+        throw new Error('ATLAS_UNAVAILABLE: Could not preview the Atlas collection. Check its database name, permissions, and network access.');
+      }
+      throw error;
+    });
+  const visibleRows = dataset.source === 'atlas' ? rows.map((row) => Object.fromEntries(fields.map(({ name, type }) => {
+    const value = row[name];
+    if (type === 'date') return [name, value instanceof Date ? value : null];
+    if (type === 'number' && (value?._bsontype === 'Decimal128' || value?._bsontype === 'Long')) return [name, value.toString()];
+    return [name, typeof value === type ? value : null];
+  }))) : rows;
+  return { fields: fields.map(({ name, label, type, role }) => ({ name, label, type, role })), rows: visibleRows };
 }
 
 export async function deleteUploadedDataset(id: string): Promise<boolean> {

@@ -1,7 +1,7 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
-import { accountView, Actor, checkCredentials, issueSession, RequestError, revokeSession, sessionActor } from './accounts.js';
+import { accountView, Actor, checkCredentials, issueSession, RequestError, revokeSession, roles, sessionActor } from './accounts.js';
 
 const COOKIE = 'insightai_session';
 const token = (req: Request) => req.get('Cookie')?.split(';').map((value) => value.trim()).find((value) => value.startsWith(COOKIE + '='))?.slice(COOKIE.length + 1) ?? '';
@@ -27,12 +27,16 @@ export const asyncRoute = (fn: (req: Request, res: Response) => Promise<unknown>
   (req: Request, res: Response, next: NextFunction) => { void fn(req, res).catch(next); };
 
 export const authRouter = Router();
-const login = z.object({ username: z.string().max(40), password: z.string().max(256) });
+const login = z.object({ username: z.string().max(40), password: z.string().max(256), role: z.enum(roles).optional() });
 authRouter.post('/login', rateLimit({ windowMs: 10 * 60_000, limit: 20, skipSuccessfulRequests: true, standardHeaders: true, legacyHeaders: false,
   message: { success: false, error: 'Too many login attempts. Wait before trying again.' } }), asyncRoute(async (req, res) => {
   const input = login.safeParse(req.body);
-  const actor = input.success && await checkCredentials(input.data.username, input.data.password);
-  if (!actor) throw new RequestError(401, 'Invalid username or password.');
+  if (!input.success) throw new RequestError(401, 'Invalid sign-in details.');
+  const { username, password, role } = input.data;
+  const actor = await checkCredentials(username, password);
+  if (!actor || (role && actor.role !== role)) throw new RequestError(401, role
+    ? 'Invalid username or password for the selected role.'
+    : 'Invalid username or password.');
   await revokeSession(token(req));
   const session = await issueSession(actor);
   res.cookie(COOKIE, session.token, { ...options, maxAge: session.maxAge, secure: req.secure });

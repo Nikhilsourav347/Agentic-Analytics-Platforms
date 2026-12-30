@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import './config/registry.js';
 import { createApp } from './app.js';
 import { getConfig } from './config/env.js';
@@ -27,13 +28,20 @@ async function start() {
     }, 8000);
     retry.unref();
   }
-  createApp(config).listen(config.port, config.bindHost, async () => {
+  const server = createApp(config).listen(config.port, config.bindHost, async () => {
     console.log(`InsightAI API listening on http://${config.bindHost}:${config.port}`);
     const llm = await getLLMService().status();
     if (llm.error) console.log(llm.error);
     const missing = llm.models?.filter((model) => !model.available).map((model) => model.model);
     if (llm.reachable && missing?.length) console.log(`Missing local models: ${missing.join(', ')}`);
   });
+  const shutdown = async () => {
+    server.close();
+    await MongoService.getInstance().closeAtlas().catch(() => undefined);
+    await mongoose.disconnect().catch(() => undefined);
+  };
+  process.once('SIGINT', () => { void shutdown(); });
+  process.once('SIGTERM', () => { void shutdown(); });
 }
 
 void start();

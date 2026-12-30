@@ -9,6 +9,7 @@ import { findDataset } from '../config/dataset.js';
 import { getConfig } from '../config/env.js';
 import { AuditLogger } from '../security/auditLogger.js';
 import { MongoService } from '../services/database/mongoService.js';
+import { discoverAtlasDatasets } from '../services/datasets/atlasDatasets.js';
 
 export const adminRouter = Router();
 async function validateAssignments(input: Partial<Pick<Account, 'teamId' | 'datasetIds'>>) {
@@ -89,6 +90,42 @@ adminRouter.get('/database', asyncRoute(async (_req, res) => {
   const database = await MongoService.getInstance().getNativeDb();
   await database.command({ ping: 1 });
   res.json({ connected: true, database: database.databaseName });
+}));
+adminRouter.get('/database/atlas', asyncRoute(async (_req, res) => {
+  const atlas = getConfig().atlas;
+  if (!atlas) throw new RequestError(404, 'Configure the Atlas data source in backend/.env first.');
+  try {
+    if (!atlas.datasets || !atlas.dbName) {
+      const result = await discoverAtlasDatasets();
+      res.json({
+        connected: true,
+        mode: result.mode,
+        host: atlas.host,
+        database: result.databases.join(', ') || 'none',
+        databases: result.databases,
+        collections: result.discovered,
+        skipped: result.skipped,
+      });
+      return;
+    }
+    const database = await MongoService.getInstance().getAtlasDb(atlas.dbName);
+    const configured = atlas.datasets.map(({ collection }) => collection);
+    const configuredSet = new Set(configured);
+    const found = (await database.listCollections(
+      { type: 'collection' },
+      { nameOnly: true, authorizedCollections: true, maxTimeMS: 3000 }
+    ).toArray()).filter(({ name }) => configuredSet.has(name));
+    const available = new Set(found.map(({ name }) => name));
+    const missing = configured.filter((name) => !available.has(name));
+    if (missing.length) throw new RequestError(400, `Check the configured collection names and access: ${missing.join(', ')}.`);
+    await Promise.all(configured.map((name) => database.collection(name).findOne({}, { projection: { _id: 1 }, maxTimeMS: 3000 })));
+    res.json({ connected: true, mode: 'allowlist', host: atlas.host, database: atlas.dbName, databases: [atlas.dbName], collections: configured.length });
+  } catch (error) {
+    if (error instanceof RequestError) throw error;
+    const msg = (error as Error)?.message;
+    if (msg?.startsWith('ATLAS_UNAVAILABLE:')) throw new RequestError(503, msg.replace(/^ATLAS_UNAVAILABLE:\s*/, ''));
+    throw new RequestError(503, 'Atlas did not respond to the read test. Check credentials, database permissions, and the IP access list.');
+  }
 }));
 adminRouter.post('/database/probe', asyncRoute(async (req, res) => {
   const { uri } = z.object({ uri: z.string().max(250) }).parse(req.body);

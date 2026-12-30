@@ -93,7 +93,7 @@ export function DataView({ user, analysisBusy, onActiveChanged }: {
   return <div className="mx-auto max-w-6xl space-y-5">
     <section className="workspace-panel flex flex-wrap items-center justify-between gap-4">
       <div><h2 className="flex items-center gap-2 text-lg font-semibold"><Database size={19} className="text-blue-600" /> Database connection</h2>
-        <p className="mt-1 text-sm text-slate-500">Dataset rows and schemas are stored in local MongoDB.</p></div>
+        <p className="mt-1 text-sm text-slate-500">Browse local datasets and any MongoDB Atlas collections configured by your administrator.</p></div>
       {user.role === 'ADMIN' && <button disabled={disabled} className="workspace-button" onClick={() => void perform(async () => {
         const result = await loadSamples(); await refresh(); setNotice(`${result.length} sample datasets are available.`);
       })}>Load sample datasets</button>}
@@ -126,14 +126,18 @@ export function DataView({ user, analysisBusy, onActiveChanged }: {
       {!datasets.length && <p className="col-span-full rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-500">No datasets are available to this account.</p>}
       {datasets.map((dataset) => <article key={dataset.id} className={`workspace-panel space-y-3 ${dataset.active ? 'ring-2 ring-blue-500/25' : ''}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-semibold">{dataset.title}</h3>
+          <div>
+            <h3 className="font-semibold">{dataset.title}</h3>
+            {dataset.source === 'atlas' && <p className="mt-0.5 text-xs text-slate-500">MongoDB Atlas · Read-only</p>}
+          </div>
           {dataset.active ? <span className="inline-flex items-center gap-1 text-xs font-medium text-blue-700"><CheckCircle2 size={15} /> Active</span> :
             <button disabled={disabled} className="workspace-button" onClick={() => void perform(async () => {
               const next = await activateDataset(dataset.id); await refresh(); onActiveChanged(next);
             })}>Use this data</button>}
         </div>
         <p className="break-all text-xs text-slate-500">{dataset.importFile?.path ?? dataset.description}</p>
-        <p className="text-xs text-slate-600">{dataset.rows?.toLocaleString() ?? '—'} rows · {dataset.metrics.join(', ')}</p>
+        <p className="text-xs text-slate-600">{dataset.source === 'atlas' ? dataset.metrics.join(', ') :
+          `${dataset.rows?.toLocaleString() ?? '—'} rows · ${dataset.metrics.join(', ')}`}</p>
         <div className="flex items-center gap-3">
           <button disabled={disabled} className="text-sm font-medium text-blue-600 hover:underline" onClick={() => void perform(async () => {
             setPreview({ title: dataset.title, data: await fetchDatasetPreview(dataset.id) });

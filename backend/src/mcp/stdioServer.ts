@@ -14,6 +14,7 @@ import { runAnalytics } from '../core/runAnalytics.js';
 import { loadSavedDatasets, summarize } from '../services/datasets/datasetService.js';
 import { describePipeline } from '../services/query/describePipeline.js';
 import { MCPMongoTools } from './tools/mongoTools.js';
+import { MongoService } from '../services/database/mongoService.js';
 
 const text = (value: unknown) => ({ content: [{ type: 'text' as const, text: typeof value === 'string' ? value : JSON.stringify(value) }] });
 const failure = (message: string) => ({ ...text(message), isError: true });
@@ -77,6 +78,7 @@ async function main() {
   await server.connect(new StdioServerTransport());
   const shutdown = async () => {
     await server.close().catch(() => undefined);
+    await MongoService.getInstance().closeAtlas().catch(() => undefined);
     await mongoose.disconnect().catch(() => undefined);
   };
   process.stdin.on('close', shutdown);

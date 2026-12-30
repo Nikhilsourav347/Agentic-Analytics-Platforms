@@ -6,7 +6,7 @@ import { DatasetConfig, DatasetField, STANDARD_TIME_RANGES, standardIntents } fr
  * - date: the first column where at least 90% of values parse as dates (required; trends and
  *   "last month" need one).
  * - metric: numeric columns, except id-like ones (name ends in "id", or every value is unique).
- * - dimension: text columns with 2 to 50 distinct values. Other text columns are kept but not
+ * - dimension: repeated categorical text or recognized category columns with up to 50 values. Other text is kept but not
  *   offered for grouping (free text, names, emails).
  */
 
@@ -113,6 +113,7 @@ const share = (values: string[], ok: (v: string) => boolean) => {
 };
 
 const CURRENCY_WORDS = /(revenue|sales|amount|price|cost|payroll|salary|spend|income|profit|value|fee|budget|gmv|mrr|arr)/i;
+const CATEGORY_COLUMNS = /^(?:payment(?:Method|Mode|Type|Channel|Status)?|modeOfPayment|transaction(?:Type|Status)|orderStatus|category|region|channel|segment|status)$/i;
 
 export function buildCsvDataset(name: string, text: string, opts: { currencySymbol?: string; locale?: string } = {}): CsvDataset {
   if (Buffer.byteLength(text, 'utf8') > CSV_LIMITS.maxBytes) throw new Error(`CSV_TOO_LARGE: the file must be under ${CSV_LIMITS.maxBytes / 1024 / 1024} MB.`);
@@ -149,7 +150,8 @@ export function buildCsvDataset(name: string, text: string, opts: { currencySymb
       col.reason = idLike ? 'looks like an identifier' : 'values are numbers';
       return;
     }
-    if (distinct >= 2 && distinct <= 50 && distinct < present.length && present.every((v) => v.length <= 100 && !/[\r\n\t]/.test(v))) {
+    const categorical = CATEGORY_COLUMNS.test(col.field) || (distinct >= 2 && distinct < present.length);
+    if (categorical && distinct <= 50 && present.every((v) => v.length <= 100 && !/[\r\n\t]/.test(v))) {
       col.role = 'dimension';
       col.reason = `${distinct} distinct values`;
       return;

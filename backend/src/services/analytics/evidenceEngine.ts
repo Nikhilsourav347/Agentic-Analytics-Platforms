@@ -357,30 +357,34 @@ export class EvidenceEngine {
         kpis: [{ label: 'Records', value: rows.length.toLocaleString('en-IN') }],
       };
     }
-    if (rows.length === 1) return this.analyzeSingle(rows[0], metric, options);
+    if (rows.length === 1) return this.analyzeSingle(rows[0], metric, options, intent?.aggregation);
     const monthly = rows.every((row) => !!monthOf(row));
     return monthly ? this.analyzeTrend(rows, metric, options) : this.analyzeBreakdown(rows, metric, intent, options);
   }
 
-  private static analyzeSingle(row: Row, metric: string, options: AnalysisOptions): EvidenceAnalysis {
+  private static analyzeSingle(row: Row, metric: string, options: AnalysisOptions, aggregation?: string): EvidenceAnalysis {
     const period = options.periodLabel ? ` in ${options.periodLabel}` : '';
     const label = rowLabel(row);
     const scope = label && label !== 'Total' ? ` (${label})` : '';
     const value = numeric(row, metric);
-    const headline = label && label !== 'Total' ? `${label} ${metricName(metric).toLowerCase()}` : `Total ${metricName(metric)}`;
+    const statistic = aggregation === 'average' ? `Average ${metricName(metric)} per record` : aggregation === 'count' ? metricName(metric) : `Total ${metricName(metric)}`;
+    const headline = label && label !== 'Total' ? `${label} ${metricName(metric).toLowerCase()}` : statistic;
     const kpis: Kpi[] = [{ label: headline, value: formatMetric(value, metric), detail: options.periodLabel }];
     const evidence: EvidenceItem[] = [
-      { label: `Total ${metricName(metric)}${scope}`, change: 'Total', type: 'FACT', value: formatMetric(value, metric) },
+      { label: statistic + scope, change: aggregation === 'average' ? 'Average' : aggregation === 'count' ? 'Count' : 'Total', type: 'FACT', value: formatMetric(value, metric) },
     ];
     // Report other metrics returned in the same row (e.g. units next to revenue).
     for (const other of metricFieldNames().filter((m) => m !== metric && Number.isFinite(Number(row[m])))) {
-      kpis.push({ label: `Total ${metricName(other)}`, value: formatMetric(numeric(row, other), other) });
-      evidence.push({ label: `Total ${metricName(other)}${scope}`, change: 'Total', type: 'FACT', value: formatMetric(numeric(row, other), other) });
+      const name = metricName(other);
+      const label = /^total\b/i.test(name) ? name : `Total ${name}`;
+      kpis.push({ label, value: formatMetric(numeric(row, other), other) });
+      evidence.push({ label: label + scope, change: 'Total', type: 'FACT', value: formatMetric(numeric(row, other), other) });
     }
     if (options.periodLabel) evidence.push(periodEvidence(options.periodLabel));
     const extra = kpis.slice(1).map((k) => `${k.label.toLowerCase()} was ${k.value}`);
     // A single grouped row (e.g. the top region) names the group; a grand total (_id null) does not.
-    const subject = label && label !== 'Total' ? `${label} had ${metricName(metric).toLowerCase()} of` : `Total ${metricName(metric).toLowerCase()} was`;
+    const subject = label && label !== 'Total' ? `${label} had ${metricName(metric).toLowerCase()} of` :
+      aggregation === 'count' ? 'Matching dataset records numbered' : statistic.charAt(0).toUpperCase() + statistic.slice(1).toLowerCase() + ' was';
     const summary =
       `${subject} ${formatMetric(value, metric)}${period}` + (extra.length ? `, and ${extra.join(', ')}.` : '.');
     return { summary, evidence, confidence: 0.85, kpis };

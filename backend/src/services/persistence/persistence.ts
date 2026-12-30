@@ -20,6 +20,7 @@ const SessionSchema = new Schema(
     sessionId: { type: String, required: true, unique: true },
     previousIntent: String,
     previousMetric: String,
+    aggregation: String,
     previousDimensions: [String],
     filters: Schema.Types.Mixed,
     timeRange: String,

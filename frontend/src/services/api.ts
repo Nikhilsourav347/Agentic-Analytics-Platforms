@@ -49,6 +49,7 @@ export interface BackendHealth {
   status: string;
   dataset?: string;
   database?: string;
+  atlas?: { configured: boolean; mode?: 'allowlist' | 'auto'; host?: string; dbName?: string; collections?: number };
   llmProvider?: string;
   llmModel?: string;
   llmStatus?: 'Connected' | 'Offline';
@@ -124,7 +125,7 @@ export interface DatasetSummary {
   id: string;
   title: string;
   description: string;
-  source: 'builtin' | 'upload' | 'sample';
+  source: 'builtin' | 'upload' | 'sample' | 'atlas';
   active: boolean;
   rows?: number;
   metrics: string[];

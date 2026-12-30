@@ -9,6 +9,7 @@ process.env.DB_NAME = 'insightai_rbac_' + randomUUID().slice(0, 8);
 process.env.OFFLINE_MODE = 'true';
 process.env.LLM_PROVIDER = process.argv.includes('--live') ? 'ollama' : 'none';
 process.env.RATE_LIMIT_PER_MIN = '0';
+for (const key of ['ATLAS_MONGODB_URI', 'ATLAS_DB_NAME', 'ATLAS_DATASETS']) process.env[key] = '';
 delete process.env.DATASET;
 
 const { createApp } = require('../dist/app');

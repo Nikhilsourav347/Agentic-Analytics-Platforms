@@ -9,6 +9,7 @@ process.env.LLM_CACHE_TTL_MS = '0';
 process.env.RESULT_CACHE_TTL_MS = '0';
 process.env.RATE_LIMIT_PER_MIN = '0';
 process.env.OFFLINE_MODE = 'true';
+for (const key of ['ATLAS_MONGODB_URI', 'ATLAS_DB_NAME', 'ATLAS_DATASETS']) process.env[key] = '';
 process.env.DB_NAME = process.env.INSIGHTAI_BENCHMARK_DB || 'insightai_benchmark';
 process.env.LLM_PROVIDER = args.has('--rules') ? 'none' : 'ollama';
 delete process.env.DATASET;

@@ -20,9 +20,7 @@ process.env.OFFLINE_MODE = 'true';
 process.env.LLM_PROVIDER = 'none';
 process.env.INSIGHTAI_SECRET_KEY = randomBytes(32).toString('hex');
 process.env.HUB_MONGO_ENDPOINTS = '127.0.0.1:' + port;
-delete process.env.ATLAS_MONGODB_URI;
-delete process.env.ATLAS_DB_NAME;
-delete process.env.ATLAS_DATASETS;
+for (const key of ['ATLAS_MONGODB_URI', 'ATLAS_DB_NAME', 'ATLAS_DATASETS']) process.env[key] = '';
 
 const { createApp } = require('../dist/app');
 const { createAccount } = require('../dist/auth/accounts');

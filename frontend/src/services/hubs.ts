@@ -50,7 +50,7 @@ export interface HubAnswer {
     rows?: Record<string, unknown>[];
     rowCount?: number;
     durationMs: number;
-    execution?: { action: string; durationMs?: number }[];
+    execution?: { action: string; durationMs?: number; source?: string }[];
   }[];
 }
 

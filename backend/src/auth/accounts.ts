@@ -114,10 +114,12 @@ export async function changeAccount(id: string, values: Partial<z.output<typeof 
     throw new RequestError(400, 'The initial administrator must remain enabled with the ADMIN role.');
   }
   const fields = password ? { ...values, passwordHash: await hashPassword(password) } : values;
+  const revoke = !!password || values.enabled === false || values.role !== undefined ||
+    values.teamId !== undefined || values.datasetIds !== undefined;
   let updated: Account | null;
   try {
     updated = await (await accounts()).findOneAndUpdate({ _id: id }, {
-      $set: fields, ...(password || values.enabled === false ? { $inc: { credentialVersion: 1 } } : {}),
+      $set: fields, ...(revoke ? { $inc: { credentialVersion: 1 } } : {}),
     }, { returnDocument: 'after' });
   } catch (error) {
     if ((error as { code?: number }).code === 11000) throw new RequestError(409, 'Username already exists.');

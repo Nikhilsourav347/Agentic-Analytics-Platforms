@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import rateLimit from 'express-rate-limit';
+import mongoose from 'mongoose';
 import { z } from 'zod';
 import { accountView, Actor, checkCredentials, issueSession, RequestError, revokeSession, roles, sessionActor } from './accounts.js';
 
@@ -8,6 +9,13 @@ const token = (req: Request) => req.get('Cookie')?.split(';').map((value) => val
 export const currentSession = (req: Request) => sessionActor(token(req));
 const options = { httpOnly: true, sameSite: 'strict' as const, path: '/api' };
 export const actorOf = (res: Response): Actor => res.locals.actor;
+
+function logAuth(action: string, actor?: Actor) {
+  if (mongoose.connection.readyState !== 1) return;
+  const userId = actor?._id ?? '-';
+  void mongoose.connection.db?.collection('security_audit')
+    .insertOne({ userId, action, subject: userId, at: new Date() }).catch(() => console.warn('Authentication audit write failed.'));
+}
 
 export async function requireSession(req: Request, res: Response, next: NextFunction) {
   try {
@@ -31,19 +39,26 @@ const login = z.object({ username: z.string().max(40), password: z.string().max(
 authRouter.post('/login', rateLimit({ windowMs: 10 * 60_000, limit: 20, skipSuccessfulRequests: true, standardHeaders: true, legacyHeaders: false,
   message: { success: false, error: 'Too many login attempts. Wait before trying again.' } }), asyncRoute(async (req, res) => {
   const input = login.safeParse(req.body);
-  if (!input.success) throw new RequestError(401, 'Invalid sign-in details.');
+  if (!input.success) {
+    logAuth('auth.login.denied');
+    throw new RequestError(401, 'Invalid sign-in details.');
+  }
   const { username, password, role } = input.data;
   const actor = await checkCredentials(username, password);
-  if (!actor || (role && actor.role !== role)) throw new RequestError(401, role
-    ? 'Invalid username or password for the selected role.'
-    : 'Invalid username or password.');
+  if (!actor || (role && actor.role !== role)) {
+    logAuth('auth.login.denied');
+    throw new RequestError(401, role ? 'Invalid username or password for the selected role.' : 'Invalid username or password.');
+  }
   await revokeSession(token(req));
   const session = await issueSession(actor);
+  logAuth('auth.login', actor);
   res.cookie(COOKIE, session.token, { ...options, maxAge: session.maxAge, secure: req.secure });
   res.json({ user: accountView(actor) });
 }));
 authRouter.get('/me', requireSession, (_req, res) => res.json({ user: accountView(actorOf(res)) }));
 authRouter.post('/logout', asyncRoute(async (req, res) => {
+  const actor = await currentSession(req);
   await revokeSession(token(req));
+  if (actor) logAuth('auth.logout', actor);
   res.clearCookie(COOKIE, { ...options, secure: req.secure }).status(204).end();
 }));

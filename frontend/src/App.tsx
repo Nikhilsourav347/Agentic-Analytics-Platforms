@@ -173,7 +173,7 @@ function Workspace({ user, signOut, theme, toggleTheme }: { user: User; signOut:
       <Header title={activeTab} subtitle={pages[activeTab]} user={user} onLogout={async () => {
         try { await logout(); signOut(); } catch (err) { setError(message(err)); }
       }} theme={theme} onThemeToggle={toggleTheme} onMenuClick={() => setIsSidebarOpen(true)} />
-      <main key={activeTab} className="animate-fade-in mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8">
+      <main key={activeTab} className="motion-safe:animate-fade-in mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8">
         {error && <p role="alert" className="mb-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
         {content()}
       </main>

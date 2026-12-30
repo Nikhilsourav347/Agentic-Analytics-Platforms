@@ -91,6 +91,7 @@ export function HubAsk({ initialId, initialQuestion }: { initialId?: string; ini
         return <article className={frame} key={result.citation.sourceId + result.citation.location}>
           <h3 className="font-semibold">{result.citation.title}</h3>
           <p className="text-xs text-slate-500">{result.citation.hub} · {result.citation.location} · {result.durationMs} ms</p>
+          {result.execution?.some((step) => step.source === 'fallback') && <p className="mt-1 text-xs text-slate-600">Deterministic fallback used</p>}
           <p className="mt-2 text-sm">{result.success ? result.insight?.summary : result.error}</p>
           {result.insight?.kpis?.length ? <dl className="my-3 grid gap-2 sm:grid-cols-3">{result.insight.kpis.map((kpi) =>
             <div key={kpi.label} className="rounded-lg bg-slate-50 p-3"><dt className="text-xs text-slate-500">{kpi.label}</dt><dd className="font-semibold">{kpi.value}</dd></div>)}</dl> : null}
@@ -101,7 +102,7 @@ export function HubAsk({ initialId, initialQuestion }: { initialId?: string; ini
             <tbody>{rows.map((row, index) => <tr key={index}>{columns.map((column) => <td className="border-b px-2 py-1" key={column}>{row[column] == null ? '—' : typeof row[column] === 'object' ? JSON.stringify(row[column]) : String(row[column])}</td>)}</tr>)}</tbody>
           </table></div>}
           {!!result.execution?.length && <details className="mt-3 text-sm"><summary className="cursor-pointer">Measured execution steps</summary><ul className="mt-2 space-y-1">
-            {result.execution.map((step, index) => <li key={index}>{step.action}{step.durationMs !== undefined ? ' · ' + step.durationMs + ' ms' : ''}</li>)}
+            {result.execution.map((step, index) => <li key={index}>{step.action}{step.source ? ' · ' + step.source : ''}{step.durationMs !== undefined ? ' · ' + step.durationMs + ' ms' : ''}</li>)}
           </ul></details>}
         </article>;
       })}

@@ -101,7 +101,10 @@ export async function runHubAnalysis(actor: Actor, question: string, scope: HubS
   for (const entry of structured.slice(0, 4)) {
     if (!await stillSignedIn()) throw new RequestError(401, 'Session is no longer valid.');
     const { hub, source, config } = entry;
-    const citation = { hubId: hub._id, hub: hub.name, sourceId: source.id, title: config!.title, location: config!.primaryCollection };
+    const citation = {
+      hubId: hub._id, hub: hub.name, sourceId: source.id, title: config!.title,
+      location: source.kind === 'table' ? source.title : config!.primaryCollection,
+    };
     const identity = source.datasetId ?? `${source.id}:${config!.primaryCollection}`;
     if (processed.has(identity)) continue;
     processed.add(identity);
